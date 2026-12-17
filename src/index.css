@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+:root {
+  --font-candy: 'Lilita One', 'Baloo 2', ui-rounded, sans-serif;
+  --font-display: 'Baloo 2', ui-rounded, system-ui, sans-serif;
+  --font-sans: 'Baloo 2', 'Nunito', ui-rounded, system-ui, sans-serif;
+  --font-mono: 'Baloo 2', ui-rounded, sans-serif;
+  --ui-scale: 1;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  background-color: #24132b;
+  color: #2b1829;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.font-candy {
+  font-family: var(--font-candy);
+  letter-spacing: 0.015em;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.candy-modal-frame {
+  border: 4px solid #3b1732;
+  box-shadow:
+    0 10px 0 #3b1732,
+    inset 0 0 0 3px rgba(255, 214, 153, 0.55),
+    inset 0 4px 0 rgba(255, 255, 255, 0.85);
+}
+
+.candy-modal-dark {
+  border: 4px solid #3b1732;
+  box-shadow:
+    0 12px 0 #1b0816,
+    inset 0 0 0 2.5px rgba(255, 214, 59, 0.28),
+    inset 0 3px 0 rgba(255, 190, 224, 0.22);
+}
+
+.candy-wafer-card {
+  box-shadow:
+    0 4px 0 rgba(59, 23, 50, 0.16),
+    inset 0 0 0 2px rgba(255, 224, 178, 0.45);
+}
+
+.candy-stripe-trim {
+  background: repeating-linear-gradient(
+    -45deg,
+    #ff5ca8 0px,
+    #ff5ca8 10px,
+    #fff5f8 10px,
+    #fff5f8 20px,
+    #ffd63b 20px,
+    #ffd63b 30px,
+    #fff5f8 30px,
+    #fff5f8 40px
+  );
+}
+
+.font-mono-num {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.font-candy-num {
+  font-family: var(--font-candy);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-stroke-candy {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 4px #3b1732;
+  text-shadow: 0 3px 0 #3b1732;
+}
+
+.text-stroke-sm {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2.5px #3b1732;
+  text-shadow: 0 2px 0 #3b1732;
+}
+
+@keyframes lollipop-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-lollipop {
+  animation: lollipop-spin 1.8s linear infinite;
+}
+
+@keyframes melt-drip {
+  0% {
+    transform: translate3d(0, -105%, 0);
+  }
+  42% {
+    transform: translate3d(0, 0%, 0);
+  }
+  58% {
+    transform: translate3d(0, 0%, 0);
+  }
+  100% {
+    transform: translate3d(0, 105%, 0);
+  }
+}
+
+.animate-melt-wipe {
+  will-change: transform;
+  animation: melt-drip 0.66s cubic-bezier(0.45, 0, 0.25, 1) forwards;
+}
+
+@keyframes card-flip-in {
+  0% {
+    transform: perspective(600px) rotateY(90deg) scale(0.85);
+    opacity: 0;
+  }
+  70% {
+    transform: perspective(600px) rotateY(-8deg) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(600px) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-card-flip {
+  animation: card-flip-in 0.55s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+@keyframes gentle-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.animate-float {
+  animation: gentle-float 2.6s ease-in-out infinite;
+}
+
+.high-contrast-mode {
+  filter: contrast(1.18) saturate(1.15);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-lollipop,
+  .animate-float,
+  .animate-pulse {
+    animation: none !important;
+  }
+}
+
+.reduce-motion .animate-lollipop,
+.reduce-motion .animate-float,
+.reduce-motion .animate-pulse {
+  animation: none !important;
+}

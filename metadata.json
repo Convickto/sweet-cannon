@@ -1,0 +1,6 @@
+{
+  "name": "Sweet Cannon: Candy Defense",
+  "description": "Arcade híbrido de defesa doce com canhão confeiteiro, funis multiplicadores, herói chibi e hordas de vegetais amargos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
