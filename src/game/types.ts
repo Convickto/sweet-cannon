@@ -517,9 +517,10 @@ export type OnboardingStepId =
   | 'watch_straws'
   | 'move_hero'
   | 'explore_modes'
+  | 'two_finger_gestures'
   | 'done';
 
-export type OnboardingTargetZone = 'cannon' | 'straws' | 'bridge' | 'modes';
+export type OnboardingTargetZone = 'cannon' | 'straws' | 'bridge' | 'modes' | 'two_finger';
 
 export interface OnboardingCue {
   step: Exclude<OnboardingStepId, 'done'>;
@@ -528,23 +529,28 @@ export interface OnboardingCue {
   targetZone: OnboardingTargetZone;
   title: string;
   subtitle: string;
+  actionRequired?: boolean;
 }
 
 export type MechanicTipId =
   | 'bitter_bumper'
   | 'candy_swap'
   | 'jilo_sniper'
-  | 'hero_manual';
+  | 'hero_manual'
+  | 'ultimate_ready'
+  | 'lane_switch';
 
 export interface MechanicTipDef {
   id: MechanicTipId;
   title: string;
   message: string;
+  actionRequired?: boolean;
 }
 
 export interface OnboardingUpdatePayload {
   cue: OnboardingCue | null;
   tip: MechanicTipDef | null;
+  pausedForTip?: boolean;
   completedNow?: boolean;
   seenTipId?: MechanicTipId;
 }
@@ -559,4 +565,5 @@ export interface GameEventMap {
   'combo:milestone': { combo: number };
   'story:dialogue': DialogueSequence;
   'onboarding:update': OnboardingUpdatePayload;
+  'settings:patch': Partial<AccessibilitySettings>;
 }

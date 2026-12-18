@@ -3,16 +3,24 @@ import type { HeroSpriteSheet } from '../heroSprites';
 import type { ChamberCorridor, ChamberLabyrinthPlan, StrawPathRoute } from '../rules';
 import type {
   CandyId,
+  DialogueSpeakerId,
   EnemyKind,
   FunnelKind,
   GameScreenState,
   HeroControlMode,
   HeroFireModeId,
+  OnboardingStepId,
   SkinId,
   StageDefinition,
   WaveMutatorId,
   WorldDefinition,
 } from '../types';
+
+export interface BattleSpeechRenderView {
+  speaker: DialogueSpeakerId;
+  text: string;
+  isDarkTone: boolean;
+}
 
 export interface AmmoFeedView {
   active: boolean;
@@ -262,6 +270,7 @@ export interface SceneRenderView {
   castleHp: number;
   castleMaxHp: number;
   ovenCharge: number;
+  ultimateReady: boolean;
   portalHitFlash: number;
   portalHp: number;
   portalMaxHp: number;
@@ -364,4 +373,20 @@ export interface CombatRenderView {
   floatingTexts: readonly FloatingTextView[];
   candySprites: ReadonlyMap<string, HTMLCanvasElement>;
   enemySprites: EnemySpriteBank;
+}
+
+export interface OnboardingGuideRenderView {
+  step: Exclude<OnboardingStepId, 'done'>;
+  simTime: number;
+  reduceMotion: boolean;
+  battleLeft: number;
+  battleRight: number;
+  heroX: number;
+  heroY: number;
+  cannonX: number;
+  laneCount: 1 | 2 | 3;
+  heroControlMode: HeroControlMode;
+  ultimateReady: boolean;
+  strawMouthX: number;
+  strawMouthY: number;
 }

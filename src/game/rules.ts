@@ -1909,6 +1909,65 @@ export function shouldHeroAutoFire(mode: HeroControlMode): boolean {
   return mode !== 'manual';
 }
 
+export function getUltimateCrestPos(heroX: number, battleLeft: number): { x: number; y: number } {
+  const railX = heroX - 24;
+  const castleFrontX = railX - 6;
+  const keepLeft = Math.max(battleLeft + 2, castleFrontX - 44);
+  const keepW = Math.max(30, castleFrontX - keepLeft);
+  return {
+    x: Math.round(keepLeft + keepW * 0.5),
+    y: BALANCE.BATTLE_LANE_TOP + 24,
+  };
+}
+
+export function isUltimateCrestTap(
+  logicalX: number,
+  logicalY: number,
+  heroX: number,
+  battleLeft: number
+): boolean {
+  const crest = getUltimateCrestPos(heroX, battleLeft);
+  return Math.hypot(logicalX - crest.x, logicalY - crest.y) <= 30;
+}
+
+export function isHeroDirectTap(
+  logicalX: number,
+  logicalY: number,
+  heroX: number,
+  heroY: number
+): boolean {
+  return Math.hypot(logicalX - heroX, logicalY - heroY) <= 44;
+}
+
+export const TWO_FINGER_DRAG_THRESHOLD_PX = 28;
+export const TWO_FINGER_TAP_MAX_MOVE_PX = 18;
+
+export function classifyTwoFingerMove(
+  startX: number,
+  startY: number,
+  curX: number,
+  curY: number,
+  alreadyTriggered: boolean
+): 'cannon_toggle' | 'none' {
+  if (alreadyTriggered) return 'none';
+  if (Math.hypot(curX - startX, curY - startY) >= TWO_FINGER_DRAG_THRESHOLD_PX) {
+    return 'cannon_toggle';
+  }
+  return 'none';
+}
+
+export function classifyTwoFingerRelease(
+  maxMovePx: number,
+  alreadyTriggered: boolean,
+  ultimateAvailable: boolean
+): 'ultimate' | 'none' {
+  if (alreadyTriggered || !ultimateAvailable) return 'none';
+  if (maxMovePx <= TWO_FINGER_TAP_MAX_MOVE_PX) {
+    return 'ultimate';
+  }
+  return 'none';
+}
+
 export function resolveHeroTrackingState(input: {
   mode: HeroControlMode;
   heroY: number;

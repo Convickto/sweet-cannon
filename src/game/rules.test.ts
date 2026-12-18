@@ -5,6 +5,8 @@ import {
   buildEnemyFormation,
   circlesCollide,
   circleIntersectsRect,
+  classifyTwoFingerMove,
+  classifyTwoFingerRelease,
   closestPointOnSegment,
   computeActiveFunnelCount,
   computeBossCeasefireCooldowns,
@@ -48,6 +50,9 @@ import {
   getNextStage,
   getStageById,
   getStageLaneCount,
+  getUltimateCrestPos,
+  isHeroDirectTap,
+  isUltimateCrestTap,
   nearestLaneIndex,
   pickHopTargetLane,
   pickLaneFromLogicalY,
@@ -66,7 +71,7 @@ import {
   type GateSnapshot,
   type LockSnapshot,
 } from './rules';
-import { STAGES } from './catalog';
+import { CANDIES, STAGES, WORLDS } from './catalog';
 import { selectHeroSpriteFrame } from './heroSprites';
 
 test('computeProjectileDamage applies evolution, crit, shred, and spectral resistance', () => {
@@ -1260,6 +1265,89 @@ test('dynamic lane progression scales monotonically across stages and drives geo
   assert.ok(ceasefire.heroBurstCooldownSec >= 1.0);
 });
 
+test('canvas gesture hitboxes distinguish ultimate crest, hero character, lane bridge, and cannon', () => {
+  const battleLeft = 0;
+  const heroX = 74;
+  const heroY = 266;
 
+  // Castle ultimate crest sits cleanly on top of keep without overlapping Hero hitbox
+  const crest = getUltimateCrestPos(heroX, battleLeft);
+  assert.equal(isUltimateCrestTap(crest.x, crest.y, heroX, battleLeft), true);
+  assert.equal(isHeroDirectTap(crest.x, crest.y, heroX, heroY), false);
+  assert.equal(isUltimateCrestTap(crest.x + 40, crest.y, heroX, battleLeft), false);
 
+  // Hero direct tap triggers on Jujuba, not ahead on the bridge lane
+  assert.equal(isHeroDirectTap(heroX, heroY, heroX, heroY), true);
+  assert.equal(isHeroDirectTap(heroX + 20, heroY - 15, heroX, heroY), true);
+  assert.equal(isHeroDirectTap(heroX + 80, heroY, heroX, heroY), false);
+
+  // Two-finger drag toggles Cannon Auto/Manual cleanly without firing Ultimate
+  assert.equal(classifyTwoFingerMove(200, 700, 212, 704, false), 'none');
+  assert.equal(classifyTwoFingerMove(200, 700, 234, 704, false), 'cannon_toggle');
+  assert.equal(classifyTwoFingerMove(200, 700, 260, 704, true), 'none');
+
+  // Two-finger stationary release triggers Ultimate only when not already consumed by drag
+  assert.equal(classifyTwoFingerRelease(8, false, true), 'ultimate');
+  assert.equal(classifyTwoFingerRelease(34, true, true), 'none');
+  assert.equal(classifyTwoFingerRelease(8, false, false), 'none');
+});
+
+test('all 6 world bosses last at least 120s at 80% accuracy with world-appropriate firepower', () => {
+  const models = [
+    { id: 1, candyId: 'chiclete' as const, clones: 2.35, funnelDmg: 1.18, strawDmg: 1.10, modeDmg: 1.04, manualBonus: 1.06, docPower: 1, docCadence: 0, docCrit: 0, docOverdrive: 0, specAlchemist: false, shredUptime: 0 },
+    { id: 2, candyId: 'bala_goma' as const, clones: 2.65, funnelDmg: 1.22, strawDmg: 1.11, modeDmg: 1.06, manualBonus: 1.06, docPower: 2, docCadence: 1, docCrit: 0, docOverdrive: 0, specAlchemist: false, shredUptime: 0 },
+    { id: 3, candyId: 'bala_goma' as const, clones: 3.00, funnelDmg: 1.26, strawDmg: 1.12, modeDmg: 1.08, manualBonus: 1.06, docPower: 2, docCadence: 1, docCrit: 1, docOverdrive: 0, specAlchemist: false, shredUptime: 0 },
+    { id: 4, candyId: 'doce_leite' as const, clones: 3.10, funnelDmg: 1.28, strawDmg: 1.12, modeDmg: 1.08, manualBonus: 1.06, docPower: 3, docCadence: 2, docCrit: 1, docOverdrive: 1, specAlchemist: true, shredUptime: 0.25 },
+    { id: 5, candyId: 'azedinha' as const, clones: 3.45, funnelDmg: 1.32, strawDmg: 1.13, modeDmg: 1.10, manualBonus: 1.06, docPower: 4, docCadence: 2, docCrit: 2, docOverdrive: 2, specAlchemist: true, shredUptime: 0.85 },
+    { id: 6, candyId: 'macaron_prisma' as const, clones: 3.70, funnelDmg: 1.35, strawDmg: 1.14, modeDmg: 1.12, manualBonus: 1.06, docPower: 4, docCadence: 3, docCrit: 3, docOverdrive: 3, specAlchemist: true, shredUptime: 0.90 },
+  ];
+
+  let prevHp = 0;
+  let prevShell = 0;
+  for (const m of models) {
+    const world = WORLDS.find((w) => w.id === m.id);
+    assert.ok(world, `missing world ${m.id}`);
+    assert.ok(world.bossMaxHp > prevHp, `world ${m.id} bossMaxHp must exceed previous`);
+    assert.ok(world.bossShellArmor > prevShell, `world ${m.id} bossShellArmor must exceed previous`);
+    prevHp = world.bossMaxHp;
+    prevShell = world.bossShellArmor;
+
+    const scaling = computeStageEnemyScaling(m.id, 3, 'sweet');
+    const actualHp = Math.round(world.bossMaxHp * scaling.bossHpMult);
+    const actualShell = Math.round(world.bossShellArmor * scaling.bossHpMult);
+
+    // Shell must crack well before the boss dies: (0.52 / 0.72) * actualShell < actualHp
+    assert.ok((0.52 / 0.72) * actualShell < actualHp, `world ${m.id} shell should break before death`);
+
+    // World 5 Imperador Brócolis regenerates 45% shell armor below 55% HP
+    const totalShell = actualShell * (m.id === 5 ? 1.45 : 1.0);
+    const effectiveRawHp = actualHp + (2 / 3) * totalShell;
+
+    const candy = CANDIES[m.candyId];
+    const cannonSps = 1 / (candy.cooldownSec * Math.pow(0.92, m.docCadence));
+    const effSps = cannonSps * m.clones;
+    const evoMult = 1 + m.docPower * 0.15;
+    const odMult = 1 + m.docOverdrive * 0.08;
+    const critEV = 1 + m.docCrit * 0.12 * 0.8;
+    const specMult = m.specAlchemist ? 1.2 : 1.0;
+    const shredEV = 1 + m.shredUptime * 0.4;
+    const rawDps =
+      effSps *
+      candy.damage *
+      m.funnelDmg *
+      m.strawDmg *
+      m.modeDmg *
+      m.manualBonus *
+      evoMult *
+      odMult *
+      critEV *
+      specMult *
+      shredEV;
+    const dpsAt80Pct = rawDps * 0.8;
+    const ttkSec = effectiveRawHp / dpsAt80Pct;
+
+    assert.ok(ttkSec >= 120, `world ${m.id} (${world.bossName}) TTK=${ttkSec.toFixed(1)}s should be >= 120s`);
+    assert.ok(ttkSec <= 165, `world ${m.id} (${world.bossName}) TTK=${ttkSec.toFixed(1)}s should not drag excessively`);
+  }
+});
 

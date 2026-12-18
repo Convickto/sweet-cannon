@@ -10,6 +10,7 @@ import {
   createOnboardingState,
   getOnboardingCue,
   pickContextualTip,
+  shouldPauseBattleForTip,
   type OnboardingEvent,
   type OnboardingState,
 } from './onboarding';
@@ -40,6 +41,7 @@ import {
 } from './renderers/combatRenderer';
 import type {
   AmmoFeedView as AmmoFeed,
+  BattleSpeechRenderView,
   BgCandyView as BgCandy,
   BitterBumperView as BitterBumper,
   CandyGateView as CandyGate,
@@ -60,8 +62,10 @@ import type {
   VitaminShotView as VitaminShot,
 } from './renderers/renderTypes';
 import {
+  renderBattleSpeechBubble,
   renderBgCandies,
   renderDangerLine,
+  renderOnboardingVisualGuide,
   renderParallaxBackground,
   renderTopBattleBridge,
 } from './renderers/sceneRenderer';
@@ -70,13 +74,14 @@ import {
   buildEnemyFormation,
   circleIntersectsRect,
   circlesCollide,
+  classifyTwoFingerMove,
+  classifyTwoFingerRelease,
   closestPointOnSegment,
   computeBossCeasefireCooldowns,
   computeBossVolleyLanes,
   computeBridgePurityPct,
   computeCanvasBackingSize,
   computeCappedCloneBatch,
-  computeComboMultiplier,
   computeEffectiveLongArcMult,
   computeFireModeBonusDuration,
   computeFunnelOutcome,
@@ -91,6 +96,7 @@ import {
   computeStorageCapacities,
   computeStrawDeliveryBonus,
   CORRIDOR_BOUNDS,
+  cycleHeroControlMode,
   doesProjectileHitEnemy,
   evaluateStageStars,
   evalPolylinePath,
@@ -107,6 +113,8 @@ import {
   getStageByWorldAndIndex,
   getStageLaneCount,
   getWaveMutatorLabel,
+  isHeroDirectTap,
+  isUltimateCrestTap,
   nearestLaneIndex,
   pickHazardLanes,
   pickHopTargetLane,
@@ -137,7 +145,6 @@ import type {
   CandyId,
   DifficultyMode,
   EnemyKind,
-  FunnelKind,
   GameScreenState,
   HeroControlMode,
   HeroFireModeId,
@@ -255,9 +262,11 @@ export class SweetCannonEngine {
   private heroManualShotQueued = false;
   private heroAmmoQueue: QueuedHeroShot[] = [];
   private onboardingState: OnboardingState = createOnboardingState('1-1', false);
+  private onboardingCannonAimMovedPx = 0;
   private activeTip: MechanicTipDef | null = null;
   private activeTipTimer = 0;
   private lastEmittedOnboardingKey = '';
+  private battleSpeech: BattleSpeechRenderView | null = null;
   private activeFireMode: HeroFireModeId = 'cadenciado';
   private fireModeTimer = 0;
   private fireModeMaxTimer = 0;
@@ -318,7 +327,6 @@ export class SweetCannonEngine {
 
   // Input & Swipe Gestures
   private keysDown = new Set<string>();
-  private pointerActive = false;
   private pointerHeroBridgeActive = false;
   private pointerTargetX: number | null = null;
   private gestureActive = false;
@@ -328,6 +336,16 @@ export class SweetCannonEngine {
   private gestureAnchorY = 0;
   private gestureMovedPx = 0;
   private gestureMode: 'undecided' | 'cannon' | 'hero_swipe' = 'undecided';
+  private activeTouchPointers = new Map<number, { clientX: number; clientY: number }>();
+  private twoFingerGestureActive = false;
+  private twoFingerTriggered = false;
+  private twoFingerStartCentroidX = 0;
+  private twoFingerStartCentroidY = 0;
+  private twoFingerMaxMove = 0;
+  private pointerHeroTapPending = false;
+  private pointerHeroTapId: number | null = null;
+  private pointerHeroTapStartX = 0;
+  private pointerHeroTapStartY = 0;
 
   // Zero-GC Pools
   private ammoFeeds: AmmoFeed[] = [];
@@ -731,6 +749,9 @@ export class SweetCannonEngine {
         this.cannonAmmoReserve = 1;
         this.cannonChargeProgress = 0;
       }
+      if (this.screenState === 'playing') {
+        this.applyOnboardingEvent({ type: 'cannon_mode_changed' });
+      }
       hudDirty = true;
     }
 
@@ -813,13 +834,27 @@ export class SweetCannonEngine {
     return getActiveLaneYs(this.getLaneCount());
   }
 
+  private isTipBattlePaused(): boolean {
+    return shouldPauseBattleForTip(this.onboardingState, this.activeTip);
+  }
+
   private applyOnboardingEvent(event: OnboardingEvent): void {
-    const next = advanceOnboardingState(this.onboardingState, event);
+    const prevStep = this.onboardingState.step;
+    const next = advanceOnboardingState(this.onboardingState, event, {
+      laneCount: this.getLaneCount(),
+      ultimateReady: this.isUltimateAvailable(),
+    });
     const changed =
       next.active !== this.onboardingState.active ||
       next.step !== this.onboardingState.step ||
       next.completedNow;
     this.onboardingState = next;
+    if (prevStep !== next.step && next.step === 'watch_straws') {
+      const anyAmmoRising = this.ammoFeeds.some((a) => a.active);
+      if (!anyAmmoRising && this.pendingVictory === null) {
+        this.fireCannonShotNow(0.45);
+      }
+    }
     if (changed || next.completedNow) {
       this.emitOnboardingUpdate(next.completedNow);
     }
@@ -830,19 +865,30 @@ export class SweetCannonEngine {
     const tip = pickContextualTip(tipId, this.save.seenTips);
     if (!tip) return;
     if (this.activeTip?.id === tip.id) return;
+    if (tipId === 'hero_manual' && this.heroAmmoQueue.length === 0) {
+      const activeCandy = this.getActiveCandyId();
+      this.heroAmmoQueue.push(
+        { candyId: activeCandy, damageMult: 1, fromFunnel: false, spreadIndex: 0, spreadCount: 1 },
+        { candyId: activeCandy, damageMult: 1, fromFunnel: false, spreadIndex: 0, spreadCount: 1 }
+      );
+    }
     this.activeTip = tip;
-    this.activeTipTimer = 5.5;
+    this.activeTipTimer = tip.actionRequired ? 0 : 5.5;
     this.emitOnboardingUpdate(false, tipId);
   }
 
   private emitOnboardingUpdate(completedNow = false, seenTipId?: MechanicTipId): void {
-    const cue = getOnboardingCue(this.onboardingState, this.getHeroControlMode());
-    const key = `${cue?.step ?? 'none'}_${this.getHeroControlMode()}_${this.activeTip?.id ?? 'none'}_${completedNow}_${seenTipId ?? ''}`;
+    const ultimateReady = this.isUltimateAvailable();
+    const cue = getOnboardingCue(this.onboardingState, this.getHeroControlMode(), ultimateReady);
+    const pausedForTip = this.isTipBattlePaused();
+    const key = `${cue?.step ?? 'none'}_${this.getHeroControlMode()}_${ultimateReady}_${pausedForTip}_${this.activeTip?.id ?? 'none'}_${completedNow}_${seenTipId ?? ''}`;
     if (!completedNow && !seenTipId && key === this.lastEmittedOnboardingKey) return;
     this.lastEmittedOnboardingKey = key;
+    this.dirtyStaticFrame = true;
     gameBus.emit('onboarding:update', {
       cue,
       tip: this.activeTip,
+      pausedForTip,
       completedNow,
       seenTipId,
     });
@@ -857,6 +903,16 @@ export class SweetCannonEngine {
     this.activeTip = null;
     this.activeTipTimer = 0;
     this.emitOnboardingUpdate(false);
+  }
+
+  setBattleSpeech(speech: BattleSpeechRenderView | null): void {
+    const same =
+      this.battleSpeech?.speaker === speech?.speaker &&
+      this.battleSpeech?.text === speech?.text &&
+      this.battleSpeech?.isDarkTone === speech?.isDarkTone;
+    if (same) return;
+    this.battleSpeech = speech;
+    this.dirtyStaticFrame = true;
   }
 
   setState(state: GameScreenState): void {
@@ -959,10 +1015,15 @@ export class SweetCannonEngine {
     this.heroBurstCooldown = 0;
     this.heroManualFireHeld = false;
     this.heroManualShotQueued = false;
-    this.onboardingState = createOnboardingState(this.stage.id, !this.save.onboardingCompleted);
+    this.onboardingState = createOnboardingState(this.stage.id, !this.save.onboardingCompleted, {
+      laneCount: this.getLaneCount(),
+      ultimateReady: this.save.unlockedCandies.includes('estrela_acucar'),
+    });
+    this.onboardingCannonAimMovedPx = 0;
     this.activeTip = null;
     this.activeTipTimer = 0;
     this.lastEmittedOnboardingKey = '';
+    this.battleSpeech = null;
     this.emitOnboardingUpdate(false);
     this.activeFireMode = 'cadenciado';
     this.fireModeTimer = 0;
@@ -1087,6 +1148,14 @@ export class SweetCannonEngine {
     this.bossPhaseTriggered = 1;
     this.storyPaused = false;
     this.setState('playing');
+    this.emitOnboardingUpdate(false);
+    if (!this.onboardingState.active) {
+      if (this.isUltimateAvailable() && !this.save.seenTips?.ultimate_ready) {
+        this.triggerMechanicTip('ultimate_ready');
+      } else if (this.getLaneCount() > 1 && !this.save.seenTips?.lane_switch) {
+        this.triggerMechanicTip('lane_switch');
+      }
+    }
     this.emitHudSnapshot(true);
 
     if (this.storyDialoguesEnabled() && !options?.skipStartDialogue) {
@@ -1183,9 +1252,62 @@ export class SweetCannonEngine {
     }
   }
 
+  private isUltimateAvailable(): boolean {
+    return (
+      this.screenState === 'playing' &&
+      !this.ultimateUsed &&
+      this.save.unlockedCandies.includes('estrela_acucar')
+    );
+  }
+
+  private cycleHeroControlModeByGesture(): void {
+    if (this.screenState !== 'playing') return;
+    const nextMode = cycleHeroControlMode(this.getHeroControlMode());
+    audioEngine.unlock();
+    audioEngine.playUiToggle(nextMode !== 'auto');
+    const label =
+      nextMode === 'auto'
+        ? 'Heroína: Auto'
+        : nextMode === 'assisted'
+          ? 'Heroína: Assistido'
+          : 'Heroína: Manual (+12%)';
+    this.heroCallout = label;
+    this.heroCalloutTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
+    this.heroSquashX = 1.14;
+    this.heroSquashY = 0.88;
+    const burstColor =
+      nextMode === 'manual' ? '#ffd63b' : nextMode === 'assisted' ? '#ff4f9a' : '#45d9b8';
+    this.spawnParticles(this.getHeroX(), this.heroY, burstColor, 10, 125, 'star');
+    gameBus.emit('settings:patch', { heroControlMode: nextMode });
+  }
+
+  private toggleCannonAutoFireByGesture(): void {
+    if (this.screenState !== 'playing') return;
+    const nextAuto = !this.save.settings.autoFire;
+    audioEngine.unlock();
+    audioEngine.playUiToggle(nextAuto);
+    this.cannonSquash = 1.18;
+    const label = nextAuto ? 'Canhão: Auto' : 'Canhão: Manual';
+    this.spawnParticles(
+      this.cannonX,
+      BALANCE.CANNON_Y - 12,
+      nextAuto ? '#ff5ca8' : '#38bdf8',
+      10,
+      125,
+      'star'
+    );
+    this.spawnFloatingText(
+      this.cannonX,
+      BALANCE.CANNON_Y - 46,
+      label,
+      nextAuto ? '#ff85b3' : '#38bdf8',
+      1.05
+    );
+    gameBus.emit('settings:patch', { autoFire: nextAuto });
+  }
+
   triggerUltimate(): void {
-    if (this.screenState !== 'playing' || this.ultimateUsed) return;
-    if (!this.save.unlockedCandies.includes('estrela_acucar')) return;
+    if (!this.isUltimateAvailable()) return;
 
     this.ultimateUsed = true;
     this.heroShotStyle = 'special';
@@ -1213,6 +1335,11 @@ export class SweetCannonEngine {
         'estrela_acucar',
         1.25
       );
+    }
+
+    this.applyOnboardingEvent({ type: 'ultimate_triggered' });
+    if (this.activeTip?.id === 'ultimate_ready') {
+      this.dismissMechanicTip();
     }
   }
 
@@ -1246,6 +1373,9 @@ export class SweetCannonEngine {
     if (this.heroBurstCooldown > BALANCE.HERO_MANUAL_TAP_COOLDOWN_SEC) {
       this.heroBurstCooldown = BALANCE.HERO_MANUAL_TAP_COOLDOWN_SEC;
     }
+    if (this.activeTip?.id === 'hero_manual') {
+      this.dismissMechanicTip();
+    }
   }
 
   setHeroManualFireHeld(held: boolean): void {
@@ -1259,9 +1389,16 @@ export class SweetCannonEngine {
     if (this.screenState !== 'playing') return;
     if (this.getLaneCount() <= 1) return;
     if (this.getHeroControlMode() === 'auto') {
-      this.heroCallout = 'Auto ativo';
-      this.heroCalloutTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
-      return;
+      const waitingLaneTip =
+        (this.onboardingState.active && this.onboardingState.step === 'move_hero') ||
+        this.activeTip?.id === 'lane_switch';
+      if (waitingLaneTip) {
+        gameBus.emit('settings:patch', { heroControlMode: 'assisted' });
+      } else {
+        this.heroCallout = 'Auto ativo';
+        this.heroCalloutTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
+        return;
+      }
     }
     const laneYs = this.getActiveLaneYs();
     const nextLane = stepHeroLane(this.heroY, this.heroManualLane, direction, laneYs);
@@ -1270,11 +1407,19 @@ export class SweetCannonEngine {
 
   setHeroLane(laneIndex: number | null): void {
     if (this.screenState !== 'playing') return;
-    const mode = this.getHeroControlMode();
+    let mode = this.getHeroControlMode();
     if (mode === 'auto') {
-      this.heroCallout = 'Auto ativo';
-      this.heroCalloutTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
-      return;
+      const waitingLaneTip =
+        (this.onboardingState.active && this.onboardingState.step === 'move_hero') ||
+        this.activeTip?.id === 'lane_switch';
+      if (waitingLaneTip) {
+        mode = 'assisted';
+        gameBus.emit('settings:patch', { heroControlMode: 'assisted' });
+      } else {
+        this.heroCallout = 'Auto ativo';
+        this.heroCalloutTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
+        return;
+      }
     }
     this.idleTime = 0;
     const laneYs = this.getActiveLaneYs();
@@ -1293,6 +1438,9 @@ export class SweetCannonEngine {
       this.heroSquashY = 1.12;
       if (clamped !== null) {
         this.applyOnboardingEvent({ type: 'hero_lane_changed' });
+        if (this.activeTip?.id === 'lane_switch') {
+          this.dismissMechanicTip();
+        }
         const targetLaneY = laneYs[clamped] ?? laneYs[0] ?? BALANCE.HERO_Y;
         const deltaY = targetLaneY - this.heroY;
         if (Math.abs(deltaY) >= 42) {
@@ -1390,12 +1538,16 @@ export class SweetCannonEngine {
     }
   }
 
-  private screenToLogicalX(clientX: number): number {
+  private screenToRawLogicalX(clientX: number): number {
     const rect = this.canvas.getBoundingClientRect();
     const normX = (clientX - rect.left) / Math.max(1, rect.width);
     const worldX = normX * this.logicalViewWidth;
     const laneOffsetX = (this.logicalViewWidth - BALANCE.LOGICAL_WIDTH) / 2;
-    const laneX = worldX - laneOffsetX;
+    return worldX - laneOffsetX;
+  }
+
+  private screenToLogicalX(clientX: number): number {
+    const laneX = this.screenToRawLogicalX(clientX);
     return Math.max(BALANCE.CANNON_MIN_X, Math.min(BALANCE.CANNON_MAX_X, laneX));
   }
 
@@ -1466,15 +1618,71 @@ export class SweetCannonEngine {
     this.keysDown.delete(e.code);
   };
 
+  private getTouchCentroid(): { x: number; y: number } | null {
+    if (this.activeTouchPointers.size < 2) return null;
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    for (const pt of this.activeTouchPointers.values()) {
+      sumX += pt.clientX;
+      sumY += pt.clientY;
+      count += 1;
+      if (count === 2) break;
+    }
+    return count === 2 ? { x: sumX / 2, y: sumY / 2 } : null;
+  }
+
   private handlePointerDown = (e: PointerEvent): void => {
     if (this.screenState !== 'playing' || this.storyPaused) return;
     audioEngine.unlock();
     this.idleTime = 0;
+
+    if (e.pointerType !== 'mouse') {
+      this.activeTouchPointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+      if (this.activeTouchPointers.size >= 2) {
+        this.pointerHeroTapPending = false;
+        this.pointerHeroTapId = null;
+        this.pointerHeroBridgeActive = false;
+        this.gestureActive = false;
+        this.gesturePointerId = null;
+        this.gestureMode = 'undecided';
+        this.setHeroManualFireHeld(false);
+        const centroid = this.getTouchCentroid();
+        if (centroid && !this.twoFingerGestureActive) {
+          this.twoFingerGestureActive = true;
+          this.twoFingerTriggered = false;
+          this.twoFingerStartCentroidX = centroid.x;
+          this.twoFingerStartCentroidY = centroid.y;
+          this.twoFingerMaxMove = 0;
+        }
+        return;
+      }
+    }
+
+    const rawX = this.screenToRawLogicalX(e.clientX);
     const logicalY = this.screenToLogicalY(e.clientY);
+    const heroX = this.getHeroX();
+
+    if (this.isUltimateAvailable() && isUltimateCrestTap(rawX, logicalY, heroX, this.getBattleLeft())) {
+      this.triggerUltimate();
+      return;
+    }
+
     if (logicalY >= BALANCE.BATTLE_LANE_TOP - 22 && logicalY <= BALANCE.BATTLE_LANE_BOTTOM + 18) {
+      if (isHeroDirectTap(rawX, logicalY, heroX, this.heroY)) {
+        this.pointerHeroTapPending = true;
+        this.pointerHeroTapId = e.pointerId;
+        this.pointerHeroTapStartX = e.clientX;
+        this.pointerHeroTapStartY = e.clientY;
+        return;
+      }
+
       const mode = this.getHeroControlMode();
-      if (mode === 'auto') {
-        this.heroCallout = 'Auto ativo (mude para Assistido/Manual)';
+      const waitingLaneTip =
+        (this.onboardingState.active && this.onboardingState.step === 'move_hero') ||
+        this.activeTip?.id === 'lane_switch';
+      if (mode === 'auto' && !waitingLaneTip) {
+        this.heroCallout = 'Toque na Jujuba p/ trocar modo!';
         this.heroCalloutTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
         return;
       }
@@ -1483,7 +1691,7 @@ export class SweetCannonEngine {
       const currentLane = this.heroManualLane ?? nearestLaneIndex(this.heroY, laneYs);
       this.pointerHeroBridgeActive = true;
       if (mode === 'manual' && clickedLane === currentLane) {
-        this.triggerHeroManualShot();
+        this.setHeroManualFireHeld(true);
       } else {
         this.setHeroLane(clickedLane);
       }
@@ -1497,7 +1705,6 @@ export class SweetCannonEngine {
     this.gestureAnchorY = e.clientY;
     this.gestureMovedPx = 0;
     this.gestureMode = 'undecided';
-    this.pointerActive = true;
     if (this.save.settings.autoFire) {
       this.pointerTargetX = this.screenToLogicalX(e.clientX);
     }
@@ -1505,6 +1712,48 @@ export class SweetCannonEngine {
 
   private handlePointerMove = (e: PointerEvent): void => {
     if (this.screenState !== 'playing' || this.storyPaused) return;
+    if (e.pointerType !== 'mouse' && this.activeTouchPointers.has(e.pointerId)) {
+      this.activeTouchPointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+      if (this.twoFingerGestureActive) {
+        if (this.activeTouchPointers.size >= 2) {
+          const centroid = this.getTouchCentroid();
+          if (centroid) {
+            const dist = Math.hypot(
+              centroid.x - this.twoFingerStartCentroidX,
+              centroid.y - this.twoFingerStartCentroidY
+            );
+            this.twoFingerMaxMove = Math.max(this.twoFingerMaxMove, dist);
+            const action = classifyTwoFingerMove(
+              this.twoFingerStartCentroidX,
+              this.twoFingerStartCentroidY,
+              centroid.x,
+              centroid.y,
+              this.twoFingerTriggered
+            );
+            if (action === 'cannon_toggle') {
+              this.twoFingerTriggered = true;
+              this.toggleCannonAutoFireByGesture();
+            }
+          }
+        }
+        return;
+      }
+    }
+
+    if (this.pointerHeroTapPending && (this.pointerHeroTapId === null || e.pointerId === this.pointerHeroTapId)) {
+      const moved = Math.hypot(e.clientX - this.pointerHeroTapStartX, e.clientY - this.pointerHeroTapStartY);
+      if (moved > 14) {
+        this.pointerHeroTapPending = false;
+        this.pointerHeroTapId = null;
+        if (this.getHeroControlMode() !== 'auto') {
+          this.pointerHeroBridgeActive = true;
+          const logicalY = this.screenToLogicalY(e.clientY);
+          this.setHeroLane(pickLaneFromLogicalY(logicalY, this.getActiveLaneYs()));
+        }
+      }
+      return;
+    }
+
     if (this.pointerHeroBridgeActive) {
       this.idleTime = 0;
       const logicalY = this.screenToLogicalY(e.clientY);
@@ -1521,7 +1770,6 @@ export class SweetCannonEngine {
       if (this.gestureMode === 'undecided') {
         if (Math.abs(dyTotal) >= 24 && Math.abs(dyTotal) > Math.abs(dxTotal) * 1.25) {
           this.gestureMode = 'hero_swipe';
-          this.pointerActive = false;
         } else if (Math.abs(dxTotal) >= 12) {
           this.gestureMode = 'cannon';
           this.pointerTargetX = this.screenToLogicalX(e.clientX);
@@ -1550,8 +1798,44 @@ export class SweetCannonEngine {
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
+    this.activeTouchPointers.delete(e.pointerId);
+
+    if (this.twoFingerGestureActive) {
+      if (e.type !== 'pointercancel') {
+        const releaseAction = classifyTwoFingerRelease(
+          this.twoFingerMaxMove,
+          this.twoFingerTriggered,
+          this.isUltimateAvailable()
+        );
+        if (releaseAction === 'ultimate') {
+          this.twoFingerTriggered = true;
+          this.triggerUltimate();
+        }
+      }
+      if (this.activeTouchPointers.size === 0) {
+        this.twoFingerGestureActive = false;
+        this.twoFingerTriggered = false;
+        this.twoFingerMaxMove = 0;
+      }
+      this.pointerHeroBridgeActive = false;
+      this.setHeroManualFireHeld(false);
+      this.gestureActive = false;
+      this.gesturePointerId = null;
+      this.gestureMode = 'undecided';
+      return;
+    }
+
+    if (this.pointerHeroTapPending && (this.pointerHeroTapId === null || e.pointerId === this.pointerHeroTapId)) {
+      this.pointerHeroTapPending = false;
+      this.pointerHeroTapId = null;
+      if (e.type !== 'pointercancel') {
+        this.cycleHeroControlModeByGesture();
+      }
+      return;
+    }
+
     if (this.gestureActive && (this.gesturePointerId === null || e.pointerId === this.gesturePointerId)) {
-      const wasTap = this.gestureMode !== 'hero_swipe' && this.gestureMovedPx < 16;
+      const wasTap = this.gestureMode !== 'hero_swipe' && this.gestureMovedPx < 16 && e.type !== 'pointercancel';
       if (wasTap) {
         this.pointerTargetX = this.screenToLogicalX(e.clientX);
         if (!this.save.settings.autoFire) {
@@ -1559,8 +1843,9 @@ export class SweetCannonEngine {
         }
       }
     }
-    this.pointerActive = false;
+
     this.pointerHeroBridgeActive = false;
+    this.setHeroManualFireHeld(false);
     this.gestureActive = false;
     this.gesturePointerId = null;
     this.gestureMode = 'undecided';
@@ -1568,7 +1853,12 @@ export class SweetCannonEngine {
 
   private clearHeldInputs = (): void => {
     this.keysDown.clear();
-    this.pointerActive = false;
+    this.activeTouchPointers.clear();
+    this.twoFingerGestureActive = false;
+    this.twoFingerTriggered = false;
+    this.twoFingerMaxMove = 0;
+    this.pointerHeroTapPending = false;
+    this.pointerHeroTapId = null;
     this.pointerHeroBridgeActive = false;
     this.heroManualFireHeld = false;
     this.heroManualShotQueued = false;
@@ -1591,6 +1881,7 @@ export class SweetCannonEngine {
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
   }
 
   destroy(): void {
@@ -1611,6 +1902,7 @@ export class SweetCannonEngine {
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
     audioEngine.stopMusic();
   }
 
@@ -1746,20 +2038,24 @@ export class SweetCannonEngine {
       return;
     }
 
-    const dangerNow = this.enemies.some((e) => e.active && !e.dying && e.x <= this.getDangerLineX());
-    if (dangerNow && !this.wasInDanger) {
-      this.dangerNoticeTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
-    }
-    this.wasInDanger = dangerNow;
+    const tipPaused = this.isTipBattlePaused();
 
-    const regenRank = this.save.evolutionRanks['gor_regen'] ?? 0;
-    if (regenRank > 0 && this.heroHp < this.heroMaxHp) {
-      this.heroRegenTimer += dt;
-      const threshold = regenRank >= 2 ? 25 : 35;
-      if (this.heroRegenTimer >= threshold) {
-        this.heroRegenTimer = 0;
-        this.heroHp += 1;
-        this.spawnFloatingText(this.getHeroX(), this.heroY - 32, '+1 ♥', '#ff82b8', 1.1);
+    if (!tipPaused) {
+      const dangerNow = this.enemies.some((e) => e.active && !e.dying && e.x <= this.getDangerLineX());
+      if (dangerNow && !this.wasInDanger) {
+        this.dangerNoticeTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
+      }
+      this.wasInDanger = dangerNow;
+
+      const regenRank = this.save.evolutionRanks['gor_regen'] ?? 0;
+      if (regenRank > 0 && this.heroHp < this.heroMaxHp) {
+        this.heroRegenTimer += dt;
+        const threshold = regenRank >= 2 ? 25 : 35;
+        if (this.heroRegenTimer >= threshold) {
+          this.heroRegenTimer = 0;
+          this.heroHp += 1;
+          this.spawnFloatingText(this.getHeroX(), this.heroY - 32, '+1 ♥', '#ff82b8', 1.1);
+        }
       }
     }
 
@@ -1774,35 +2070,43 @@ export class SweetCannonEngine {
       }
     }
 
-    if (this.combo > 0) {
-      this.comboTimer -= dt;
-      if (this.comboTimer <= 0) {
-        this.combo = 0;
+    if (!tipPaused) {
+      if (this.combo > 0) {
+        this.comboTimer -= dt;
+        if (this.comboTimer <= 0) {
+          this.combo = 0;
+        }
       }
-    }
 
-    const prevMode = this.activeFireMode;
-    const steppedMode = stepFireModeBonusTimer(this.activeFireMode, this.fireModeTimer, dt);
-    this.activeFireMode = steppedMode.activeMode;
-    this.fireModeTimer = steppedMode.remainingSec;
-    if (prevMode !== 'cadenciado' && this.activeFireMode === 'cadenciado') {
-      this.fireModeMaxTimer = 0;
-      this.spawnFloatingText(this.getHeroX() + 18, this.heroY - 34, 'Modo Cadenciado', '#ffe0ed', 0.9);
+      const prevMode = this.activeFireMode;
+      const steppedMode = stepFireModeBonusTimer(this.activeFireMode, this.fireModeTimer, dt);
+      this.activeFireMode = steppedMode.activeMode;
+      this.fireModeTimer = steppedMode.remainingSec;
+      if (prevMode !== 'cadenciado' && this.activeFireMode === 'cadenciado') {
+        this.fireModeMaxTimer = 0;
+        this.spawnFloatingText(this.getHeroX() + 18, this.heroY - 34, 'Modo Cadenciado', '#ffe0ed', 0.9);
+      }
     }
 
     this.updateCannon(dt);
     this.updateGatesLocksBumpers(dt);
     this.updateAmmoFeeds(dt);
     this.updateHeroTracking(dt);
-    this.updateHeroBurst(dt);
-    this.updateFireModePickups(dt);
-    this.updateLaneHazards(dt);
-    this.updateWavesAndSpawns(dt);
+    if (!tipPaused || this.activeTip?.id === 'hero_manual') {
+      this.updateHeroBurst(dt);
+    }
+    if (!tipPaused) {
+      this.updateFireModePickups(dt);
+      this.updateLaneHazards(dt);
+      this.updateWavesAndSpawns(dt);
+    }
     this.updateProjectiles(dt);
-    this.updatePuddles(dt);
-    this.updateEnemies(dt);
-    this.updateLaneTaints(dt);
-    this.updateVitamins(dt);
+    if (!tipPaused) {
+      this.updatePuddles(dt);
+      this.updateEnemies(dt);
+      this.updateLaneTaints(dt);
+      this.updateVitamins(dt);
+    }
     this.updateParticles(dt);
     this.updateFloatingTexts(dt);
   }
@@ -2074,6 +2378,7 @@ export class SweetCannonEngine {
       this.cannonVx *= Math.max(0, 1 - BALANCE.CANNON_FRICTION * dt);
     }
 
+    const prevCannonX = this.cannonX;
     this.cannonVx = Math.max(-BALANCE.CANNON_MAX_SPEED, Math.min(BALANCE.CANNON_MAX_SPEED, this.cannonVx));
     this.cannonX += this.cannonVx * dt;
     if (this.cannonX < BALANCE.CANNON_MIN_X) {
@@ -2083,6 +2388,15 @@ export class SweetCannonEngine {
     if (this.cannonX > BALANCE.CANNON_MAX_X) {
       this.cannonX = BALANCE.CANNON_MAX_X;
       this.cannonVx = 0;
+    }
+
+    const waitingCannonAim =
+      this.onboardingState.active && this.onboardingState.step === 'aim_cannon';
+    if (waitingCannonAim && (moveDir !== 0 || this.pointerTargetX !== null)) {
+      this.onboardingCannonAimMovedPx += Math.abs(this.cannonX - prevCannonX);
+      if (this.onboardingCannonAimMovedPx >= 22) {
+        this.applyOnboardingEvent({ type: 'cannon_aimed' });
+      }
     }
 
     this.cannonRecoil = Math.max(0, this.cannonRecoil - BALANCE.CANNON_RECOIL_DECAY * dt);
@@ -2111,7 +2425,9 @@ export class SweetCannonEngine {
     }
 
     if (this.save.settings.autoFire) {
-      this.tryFireCannon();
+      if (!waitingCannonAim) {
+        this.tryFireCannon();
+      }
     } else if (this.pendingVictory === null) {
       const charged = advanceCannonManualCharge(
         this.cannonAmmoReserve,
@@ -4315,6 +4631,7 @@ export class SweetCannonEngine {
       castleHp: this.castleHp,
       castleMaxHp: this.castleMaxHp,
       ovenCharge: this.ovenCharge,
+      ultimateReady: this.isUltimateAvailable(),
       portalHitFlash: this.portalHitFlash,
       portalHp: this.portalHp,
       portalMaxHp: this.portalMaxHp,
@@ -4473,6 +4790,34 @@ export class SweetCannonEngine {
       renderConfectionerCannon(ctx, cannonHeroView);
       renderParticles(ctx, combatView);
       renderFloatingTexts(ctx, combatView);
+
+      if (this.screenState === 'playing' && !this.storyPaused && this.battleSpeech) {
+        renderBattleSpeechBubble(ctx, this.battleSpeech, sceneView, heroX, this.heroY);
+      }
+
+      if (
+        this.screenState === 'playing' &&
+        !this.storyPaused &&
+        this.onboardingState.active &&
+        this.onboardingState.step !== 'done'
+      ) {
+        const centerStraw = this.strawRoutes.center;
+        renderOnboardingVisualGuide(ctx, {
+          step: this.onboardingState.step,
+          simTime: this.simTime,
+          reduceMotion: this.save.settings.reduceMotion,
+          battleLeft,
+          battleRight,
+          heroX,
+          heroY: this.heroY,
+          cannonX: this.cannonX,
+          laneCount: this.getLaneCount(),
+          heroControlMode: this.getHeroControlMode(),
+          ultimateReady: this.isUltimateAvailable(),
+          strawMouthX: centerStraw?.mouthX ?? 310,
+          strawMouthY: centerStraw?.mouthY ?? 516,
+        });
+      }
     }
 
     if (this.combo >= 10 && this.screenState === 'playing') {

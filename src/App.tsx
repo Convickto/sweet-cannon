@@ -9,7 +9,12 @@ import { AchievementsModal } from './components/AchievementsModal';
 import { ArsenalModal } from './components/ArsenalModal';
 import { DialogueBox } from './components/DialogueBox';
 import { EvolutionTreeModal } from './components/EvolutionTreeModal';
-import { GameBottomDock, GameTopBar, PlayfieldAlerts } from './components/GameHud';
+import {
+  GameBottomDock,
+  GameTopBar,
+  PlayfieldAlerts,
+  PlayfieldGuideStrip,
+} from './components/GameHud';
 import { HomeScreen } from './components/HomeScreen';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { MeltTransition } from './components/MeltTransition';
@@ -23,6 +28,7 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { audioEngine } from './game/audio';
 import { BALANCE } from './game/balance';
 import { STAGES } from './game/catalog';
+import type { BattleSpeechRenderView } from './game/renderers/renderTypes';
 import { SweetCannonEngine } from './game/engine';
 import { gameBus } from './game/eventBus';
 import {
@@ -56,7 +62,6 @@ import type {
   DialogueSequence,
   DifficultyMode,
   GameScreenState,
-  HeroControlMode,
   MechanicTipDef,
   OnboardingCue,
   RunEndSummary,
@@ -130,6 +135,7 @@ export default function App() {
   const [dailyNotice, setDailyNotice] = useState<string | null>(null);
   const [onboardingCue, setOnboardingCue] = useState<OnboardingCue | null>(null);
   const [activeTip, setActiveTip] = useState<MechanicTipDef | null>(null);
+  const [pausedForTip, setPausedForTip] = useState(false);
   const [activeDialogue, setActiveDialogue] = useState<DialogueSequence | null>(null);
   const activeDialogueRef = useRef<DialogueSequence | null>(null);
   activeDialogueRef.current = activeDialogue;
@@ -246,6 +252,7 @@ export default function App() {
     const unsubOnboarding = gameBus.on('onboarding:update', (payload) => {
       setOnboardingCue(payload.cue);
       setActiveTip(payload.tip);
+      setPausedForTip(Boolean(payload.pausedForTip));
       const cur = saveRef.current;
       const needsComplete = payload.completedNow && !cur.onboardingCompleted;
       const needsTipSave = Boolean(payload.seenTipId && !cur.seenTips?.[payload.seenTipId]);
@@ -258,6 +265,13 @@ export default function App() {
             : cur.seenTips,
         });
       }
+    });
+    const unsubSettingsPatch = gameBus.on('settings:patch', (patch) => {
+      const cur = saveRef.current;
+      persistSave({
+        ...cur,
+        settings: { ...cur.settings, ...patch },
+      });
     });
 
     void loadSaveData().then((loaded) => {
@@ -295,6 +309,7 @@ export default function App() {
       unsubCaption();
       unsubDialogue();
       unsubOnboarding();
+      unsubSettingsPatch();
       engine.destroy();
       engineRef.current = null;
     };
@@ -380,31 +395,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [startStageRun, persistSave]);
 
-  const handleToggleMute = () => {
-    const nextMuted = !muted;
+  const closeModal = useCallback(() => setActiveModal('none'), []);
+  const openWorlds = useCallback(() => setActiveModal('worlds'), []);
+  const openHowToPlay = useCallback(() => setActiveModal('howtoplay'), []);
+
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = !audioEngine.isMuted();
     audioEngine.setMuted(nextMuted);
     setMuteFlag(nextMuted);
     setMuted(nextMuted);
-  };
+  }, []);
 
-  const handleToggleAutoFire = () => {
-    const cur = saveRef.current;
-    persistSave({
-      ...cur,
-      settings: { ...cur.settings, autoFire: !cur.settings.autoFire },
-    });
-  };
-
-  const handleSetHeroControlMode = (nextMode: HeroControlMode) => {
-    const cur = saveRef.current;
-    if ((cur.settings.heroControlMode ?? 'assisted') === nextMode) return;
-    persistSave({
-      ...cur,
-      settings: { ...cur.settings, heroControlMode: nextMode },
-    });
-  };
-
-  const handleReplayTutorial = () => {
+  const handleReplayTutorial = useCallback(() => {
     const cur = saveRef.current;
     persistSave({
       ...cur,
@@ -412,10 +414,10 @@ export default function App() {
       seenTips: {},
     });
     triggerMeltTransition(() => startStageRun('1-1', 'sweet', { skipStartDialogue: true }));
-  };
+  }, [persistSave, startStageRun, triggerMeltTransition]);
 
-  const handleClaimDaily = () => {
-    const res = claimDailyReward(save);
+  const handleClaimDaily = useCallback(() => {
+    const res = claimDailyReward(saveRef.current);
     if (res.coinsAwarded > 0) {
       audioEngine.playUnlock();
       persistSave(res.save);
@@ -427,105 +429,106 @@ export default function App() {
     } else {
       setActiveModal('achievements');
     }
-  };
+  }, [persistSave]);
 
-  const handleUpgradeEvolution = (nodeId: string) => {
-    const next = buyEvolutionNode(save, nodeId);
+  const handleUpgradeEvolution = useCallback((nodeId: string) => {
+    const next = buyEvolutionNode(saveRef.current, nodeId);
     if (next) {
       audioEngine.playUnlock();
       persistSave(next);
     }
-  };
+  }, [persistSave]);
 
-  const handleUnlockCandy = (candyId: CandyId) => {
-    const next = unlockCandy(save, candyId);
+  const handleUnlockCandy = useCallback((candyId: CandyId) => {
+    const next = unlockCandy(saveRef.current, candyId);
     if (next) {
       audioEngine.playUnlock();
       persistSave(next);
     }
-  };
+  }, [persistSave]);
 
-  const handleEquipCandy = (candyId: CandyId, slot: 1 | 2 = 1) => {
-    const next = equipCandySlot(save, slot, candyId);
+  const handleEquipCandy = useCallback((candyId: CandyId, slot: 1 | 2 = 1) => {
+    const next = equipCandySlot(saveRef.current, slot, candyId);
     if (next) {
       audioEngine.playUnlock();
       persistSave(next);
     }
-  };
+  }, [persistSave]);
 
-  const handleBuyShopItem = (itemId: string) => {
-    const next = purchaseShopItem(save, itemId);
+  const handleBuyShopItem = useCallback((itemId: string) => {
+    const next = purchaseShopItem(saveRef.current, itemId);
     if (next) {
       audioEngine.playUnlock();
       persistSave(next);
     }
-  };
+  }, [persistSave]);
 
-  const handleBuyCrystalItem = (itemId: string) => {
-    const next = purchaseCrystalShopItem(save, itemId);
+  const handleBuyCrystalItem = useCallback((itemId: string) => {
+    const next = purchaseCrystalShopItem(saveRef.current, itemId);
     if (next) {
       audioEngine.playUnlock();
       persistSave(next);
     }
-  };
+  }, [persistSave]);
 
-  const handleSelectSpecialization = (specId: SpecializationId) => {
-    const res = unlockOrEquipSpecialization(save, specId);
+  const handleSelectSpecialization = useCallback((specId: SpecializationId) => {
+    const res = unlockOrEquipSpecialization(saveRef.current, specId);
     if (res) {
       audioEngine.playUnlock();
       persistSave(res.save);
     }
-  };
+  }, [persistSave]);
 
-  const handleClaimStarMilestone = (milestoneId: string) => {
-    const next = claimStarMilestone(save, milestoneId);
+  const handleClaimStarMilestone = useCallback((milestoneId: string) => {
+    const next = claimStarMilestone(saveRef.current, milestoneId);
     if (next) {
       audioEngine.playUnlock();
       persistSave(next);
       setDailyNotice('Baú de Estrelas resgatado!');
     }
-  };
+  }, [persistSave]);
 
-  const handleClaimWorldMastery = (worldId: number) => {
-    const next = claimWorldMastery(save, worldId);
+  const handleClaimWorldMastery = useCallback((worldId: number) => {
+    const next = claimWorldMastery(saveRef.current, worldId);
     if (next) {
       audioEngine.playUnlock();
       persistSave(next);
       setDailyNotice(`Maestria 9★ do Mundo ${worldId} resgatada!`);
     }
-  };
+  }, [persistSave]);
 
-  const handleEquipSkin = (skinId: SkinId) => {
-    persistSave({ ...save, equippedSkin: skinId });
-  };
+  const handleEquipSkin = useCallback((skinId: SkinId) => {
+    persistSave({ ...saveRef.current, equippedSkin: skinId });
+  }, [persistSave]);
 
-  const handleToggleBoost = (boostId: BoostId) => {
-    const isActive = save.activeBoosts.includes(boostId);
+  const handleToggleBoost = useCallback((boostId: BoostId) => {
+    const cur = saveRef.current;
+    const isActive = cur.activeBoosts.includes(boostId);
     if (isActive) {
       persistSave({
-        ...save,
-        activeBoosts: save.activeBoosts.filter((b) => b !== boostId),
-        ownedBoosts: { ...save.ownedBoosts, [boostId]: (save.ownedBoosts[boostId] ?? 0) + 1 },
+        ...cur,
+        activeBoosts: cur.activeBoosts.filter((b) => b !== boostId),
+        ownedBoosts: { ...cur.ownedBoosts, [boostId]: (cur.ownedBoosts[boostId] ?? 0) + 1 },
       });
-    } else if ((save.ownedBoosts[boostId] ?? 0) > 0) {
+    } else if ((cur.ownedBoosts[boostId] ?? 0) > 0) {
       persistSave({
-        ...save,
-        activeBoosts: [...save.activeBoosts, boostId],
-        ownedBoosts: { ...save.ownedBoosts, [boostId]: save.ownedBoosts[boostId] - 1 },
+        ...cur,
+        activeBoosts: [...cur.activeBoosts, boostId],
+        ownedBoosts: { ...cur.ownedBoosts, [boostId]: cur.ownedBoosts[boostId] - 1 },
       });
     }
-  };
+  }, [persistSave]);
 
-  const handleClaimMission = (missionId: string) => {
-    const next = claimMissionReward(save, missionId);
+  const handleClaimMission = useCallback((missionId: string) => {
+    const next = claimMissionReward(saveRef.current, missionId);
     if (next) {
       audioEngine.playUnlock();
       persistSave(next);
     }
-  };
+  }, [persistSave]);
 
-  const handleClaimAchievement = (achievementId: string) => {
-    const res = claimAchievementReward(save, achievementId);
+  const handleClaimAchievement = useCallback((achievementId: string) => {
+    const res = claimAchievementReward(saveRef.current, achievementId);
     if (res) {
       audioEngine.playUnlock();
       persistSave(res.save);
@@ -535,13 +538,13 @@ export default function App() {
         );
       }
     }
-  };
+  }, [persistSave]);
 
-  const handleUpdateSettings = (nextSettings: AccessibilitySettings) => {
-    persistSave({ ...save, settings: nextSettings });
-  };
+  const handleUpdateSettings = useCallback((nextSettings: AccessibilitySettings) => {
+    persistSave({ ...saveRef.current, settings: nextSettings });
+  }, [persistSave]);
 
-  const handleResetSave = () => {
+  const handleResetSave = useCallback(() => {
     void resetProgressData().then((fresh) => {
       audioEngine.setMuted(false);
       setMuted(false);
@@ -555,7 +558,7 @@ export default function App() {
       engineRef.current?.setState('title');
       setDailyNotice('Todo o progresso foi apagado. Jogo reiniciado do zero!');
     });
-  };
+  }, [persistSave]);
 
   useEffect(() => {
     if (screenState !== 'playing') return;
@@ -576,6 +579,10 @@ export default function App() {
     if (screenStateRef.current === 'playing') {
       engineRef.current?.setStoryPaused(false);
     }
+  }, []);
+
+  const handleBattleSpeechChange = useCallback((speech: BattleSpeechRenderView | null) => {
+    engineRef.current?.setBattleSpeech(speech);
   }, []);
 
   const handleBoostRematch = () => {
@@ -622,6 +629,16 @@ export default function App() {
           />
         )}
 
+        {/* Interactive Story Dialogue Box & Mid-Battle Wave Banners */}
+        {activeModal === 'none' && screenState !== 'boot' && screenState !== 'title' && (
+          <DialogueBox
+            sequence={activeDialogue && (!onboardingCue || activeDialogue.blocking) ? activeDialogue : null}
+            onComplete={handleCompleteDialogue}
+            onDismissBanner={handleDismissBanner}
+            onBattleSpeechChange={handleBattleSpeechChange}
+          />
+        )}
+
         <div
           className={
             isArenaLayout
@@ -636,13 +653,19 @@ export default function App() {
             className="w-full h-full block outline-none"
           />
           {screenState === 'playing' && hud && (
+            <PlayfieldGuideStrip
+              onboardingCue={onboardingCue}
+              activeTip={!activeDialogue || Boolean(activeDialogue.blocking) ? activeTip : null}
+              pausedForTip={pausedForTip}
+              onDismissOnboarding={() => engineRef.current?.dismissOnboarding()}
+              onDismissTip={() => engineRef.current?.dismissMechanicTip()}
+            />
+          )}
+          {screenState === 'playing' && hud && (
             <PlayfieldAlerts
               hud={hud}
               caption={caption}
-              onboardingCue={onboardingCue}
-              activeTip={activeTip}
-              onDismissOnboarding={() => engineRef.current?.dismissOnboarding()}
-              onDismissTip={() => engineRef.current?.dismissMechanicTip()}
+              hasTopBanner={Boolean(onboardingCue || ((!activeDialogue || activeDialogue.blocking) && activeTip))}
             />
           )}
         </div>
@@ -650,17 +673,8 @@ export default function App() {
         {screenState === 'playing' && hud && (
           <GameBottomDock
             hud={hud}
-            sugarCoins={save.sugarCoins}
             idleFade={idleFade}
             colorblindMode={save.settings.colorblindMode}
-            onToggleAutoFire={handleToggleAutoFire}
-            onManualFire={() => engineRef.current?.triggerManualFireBurst()}
-            onTriggerUltimate={() => engineRef.current?.triggerUltimate()}
-            onStepHeroLane={(dir) => engineRef.current?.stepHeroLane(dir)}
-            onSetHeroLane={(lane) => engineRef.current?.setHeroLane(lane)}
-            onSetHeroControlMode={handleSetHeroControlMode}
-            onHeroManualShot={() => engineRef.current?.triggerHeroManualShot()}
-            onHeroManualFireHeld={(held) => engineRef.current?.setHeroManualFireHeld(held)}
             onSwapCandySlot={() => engineRef.current?.swapActiveCandySlot()}
           />
         )}
@@ -695,7 +709,6 @@ export default function App() {
           onOpenHowToPlay={() => setActiveModal('howtoplay')}
           onOpenSettings={() => setActiveModal('settings')}
           onClaimDaily={handleClaimDaily}
-          onResetSave={handleResetSave}
         />
       )}
 
@@ -711,8 +724,8 @@ export default function App() {
             onRestart={() => startStageRun(selectedStageId, mode)}
             onBoostRematch={handleBoostRematch}
             onNextStage={(nextStageId) => startStageRun(nextStageId, mode)}
-            onOpenWorlds={() => setActiveModal('worlds')}
-            onOpenHowToPlay={() => setActiveModal('howtoplay')}
+            onOpenWorlds={openWorlds}
+            onOpenHowToPlay={openHowToPlay}
             onGoHome={() => triggerMeltTransition(() => engineRef.current?.setState('title'))}
           />
         )}
@@ -728,7 +741,7 @@ export default function App() {
           onPlayStage={(stageId) => triggerMeltTransition(() => startStageRun(stageId, mode))}
           onClaimStarMilestone={handleClaimStarMilestone}
           onClaimWorldMastery={handleClaimWorldMastery}
-          onClose={() => setActiveModal('none')}
+          onClose={closeModal}
         />
       )}
 
@@ -737,7 +750,7 @@ export default function App() {
           save={save}
           onUpgradeNode={handleUpgradeEvolution}
           onSelectSpecialization={handleSelectSpecialization}
-          onClose={() => setActiveModal('none')}
+          onClose={closeModal}
         />
       )}
 
@@ -746,7 +759,7 @@ export default function App() {
           save={save}
           onEquipCandy={handleEquipCandy}
           onUnlockCandy={handleUnlockCandy}
-          onClose={() => setActiveModal('none')}
+          onClose={closeModal}
         />
       )}
 
@@ -757,7 +770,7 @@ export default function App() {
           onBuyCrystalItem={handleBuyCrystalItem}
           onEquipSkin={handleEquipSkin}
           onToggleBoost={handleToggleBoost}
-          onClose={() => setActiveModal('none')}
+          onClose={closeModal}
         />
       )}
 
@@ -767,19 +780,20 @@ export default function App() {
           onClaimAchievement={handleClaimAchievement}
           onClaimMission={handleClaimMission}
           onClaimDaily={handleClaimDaily}
-          onClose={() => setActiveModal('none')}
+          onClose={closeModal}
         />
       )}
 
       {activeModal === 'story' && (
-        <StoryModal save={save} onClose={() => setActiveModal('none')} />
+        <StoryModal save={save} onClose={closeModal} />
       )}
 
       {activeModal === 'howtoplay' && (
         <HowToPlayModal
           isMidRun={screenState === 'paused'}
+          ultimateUnlocked={save.unlockedCandies.includes('estrela_acucar')}
           onReplayTutorial={handleReplayTutorial}
-          onClose={() => setActiveModal('none')}
+          onClose={closeModal}
         />
       )}
 
@@ -789,16 +803,7 @@ export default function App() {
           onUpdateSettings={handleUpdateSettings}
           onReplayTutorial={handleReplayTutorial}
           onResetSave={handleResetSave}
-          onClose={() => setActiveModal('none')}
-        />
-      )}
-
-      {/* Interactive Story Dialogue Box & Mid-Battle Wave Banners */}
-      {activeModal === 'none' && screenState !== 'boot' && screenState !== 'title' && (
-        <DialogueBox
-          sequence={activeDialogue}
-          onComplete={handleCompleteDialogue}
-          onDismissBanner={handleDismissBanner}
+          onClose={closeModal}
         />
       )}
 
@@ -809,7 +814,7 @@ export default function App() {
       {dailyNotice && (
         <div
           role="status"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-24px)] text-center px-5 py-3 rounded-2xl bg-[#ffd63b] text-[#3b1732] font-candy text-sm sm:text-base border-3 border-[#3b1732] shadow-[0_4px_0_#3b1732]"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-24px)] text-center px-5 py-3 rounded-2xl candy-btn-gold text-sm sm:text-base"
         >
           {dailyNotice}
         </div>

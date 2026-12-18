@@ -6,6 +6,16 @@
   --font-sans: 'Baloo 2', 'Nunito', ui-rounded, system-ui, sans-serif;
   --font-mono: 'Baloo 2', ui-rounded, sans-serif;
   --ui-scale: 1;
+
+  --bakery-cocoa-deep: #2a110d;
+  --bakery-cocoa: #3f1c16;
+  --bakery-cocoa-warm: #5b2b20;
+  --bakery-caramel: #c88141;
+  --bakery-wafer: #e6b17a;
+  --bakery-parchment: #fff7ea;
+  --bakery-parchment-deep: #f8e6ce;
+  --bakery-ink: #3b1912;
+  --bakery-ink-muted: #6c3f31;
 }
 
 html,
@@ -17,8 +27,8 @@ body,
   padding: 0;
   overflow: hidden;
   font-family: var(--font-sans);
-  background-color: #24132b;
-  color: #2b1829;
+  background-color: #2a110d;
+  color: var(--bakery-ink);
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
@@ -33,47 +43,186 @@ body,
   font-family: var(--font-display);
 }
 
+/* Wafer-biscuit lattice texture used on modal frames and plaques */
+.bakery-wafer-bg {
+  background-color: #e4ac74;
+  background-image:
+    linear-gradient(45deg, rgba(145, 78, 34, 0.16) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(145, 78, 34, 0.16) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 240, 214, 0.28) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 240, 214, 0.28) 75%);
+  background-size: 16px 16px;
+}
+
+/* Dark chocolate tiled bakery cabinetry surface */
+.bakery-wood-bg {
+  background-color: #411d16;
+  background-image:
+    linear-gradient(180deg, rgba(255, 206, 158, 0.08) 0%, transparent 18%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(32, 11, 8, 0.22) 0px,
+      rgba(32, 11, 8, 0.22) 2px,
+      transparent 2px,
+      transparent 96px
+    );
+}
+
+/* Outer frame for light parchment/wafer modals */
 .candy-modal-frame {
-  border: 4px solid #3b1732;
+  border: 4px solid #3f1c16;
   box-shadow:
-    0 10px 0 #3b1732,
-    inset 0 0 0 3px rgba(255, 214, 153, 0.55),
-    inset 0 4px 0 rgba(255, 255, 255, 0.85);
+    0 12px 0 #260d0a,
+    0 20px 42px rgba(18, 6, 5, 0.55),
+    inset 0 0 0 3px rgba(246, 198, 138, 0.7),
+    inset 0 5px 0 rgba(255, 248, 232, 0.85);
 }
 
+/* Outer frame for dark chocolate modals / night battle dialogue */
 .candy-modal-dark {
-  border: 4px solid #3b1732;
+  border: 4px solid #2b100d;
   box-shadow:
-    0 12px 0 #1b0816,
-    inset 0 0 0 2.5px rgba(255, 214, 59, 0.28),
-    inset 0 3px 0 rgba(255, 190, 224, 0.22);
+    0 12px 0 #180706,
+    0 22px 46px rgba(12, 4, 4, 0.65),
+    inset 0 0 0 3px rgba(255, 205, 112, 0.3),
+    inset 0 3px 0 rgba(255, 190, 224, 0.2);
 }
 
+/* Inner parchment sheet with chocolate icing rim */
+.bakery-parchment-sheet {
+  background: linear-gradient(180deg, #fff9ef 0%, #faebd6 100%);
+  border: 3px solid #4a2216;
+  box-shadow:
+    0 6px 0 rgba(59, 25, 18, 0.22),
+    inset 0 4px 0 rgba(255, 255, 255, 0.85),
+    inset 0 0 0 2px rgba(212, 154, 93, 0.35);
+}
+
+/* Warm toasted cream card inside modals */
 .candy-wafer-card {
+  background: linear-gradient(180deg, #fffdf9 0%, #fff4e4 100%);
+  border: 2.5px solid #5c2c1d;
   box-shadow:
-    0 4px 0 rgba(59, 23, 50, 0.16),
-    inset 0 0 0 2px rgba(255, 224, 178, 0.45);
+    0 4px 0 rgba(74, 34, 22, 0.2),
+    inset 0 2px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1.5px rgba(226, 173, 117, 0.38);
 }
 
-.candy-stripe-trim {
-  background: repeating-linear-gradient(
-    -45deg,
-    #ff5ca8 0px,
-    #ff5ca8 10px,
-    #fff5f8 10px,
-    #fff5f8 20px,
-    #ffd63b 20px,
-    #ffd63b 30px,
-    #fff5f8 30px,
-    #fff5f8 40px
-  );
+/* Glossy dark chocolate currency / status pill */
+.bakery-cocoa-pill {
+  background: linear-gradient(180deg, #5b2b20 0%, #3a1914 100%);
+  border: 2.5px solid #260e0a;
+  box-shadow:
+    0 3px 0 #1c0907,
+    inset 0 1.5px 0 rgba(255, 212, 168, 0.28);
 }
 
-.font-mono-num {
-  font-family: var(--font-display);
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+/* Signboard wooden plaque with caramel bevel */
+.bakery-signboard {
+  background: linear-gradient(180deg, #743927 0%, #4b2117 100%);
+  border: 3px solid #2c110c;
+  box-shadow:
+    0 5px 0 #240c09,
+    inset 0 2px 0 rgba(255, 214, 158, 0.45);
+}
+
+.bakery-biscuit-plaque {
+  background: linear-gradient(180deg, #f3c892 0%, #dc9b58 100%);
+  border: 3px solid #4a2216;
+  box-shadow:
+    0 4px 0 #3b1912,
+    inset 0 2.5px 0 rgba(255, 248, 228, 0.78),
+    inset 0 -3px 0 rgba(168, 96, 36, 0.35);
+}
+
+/* Glossy 3D Candy Buttons */
+.candy-btn-pink {
+  background: linear-gradient(180deg, #ff74b8 0%, #ff479b 52%, #dc1f77 100%);
+  border: 2.5px solid #3b1424;
+  color: #ffffff;
+  box-shadow:
+    0 4px 0 #3b1424,
+    inset 0 2.5px 0 rgba(255, 255, 255, 0.52);
+}
+.candy-btn-pink:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.candy-btn-pink:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #3b1424, inset 0 2px 0 rgba(255, 255, 255, 0.4);
+}
+
+.candy-btn-gold {
+  background: linear-gradient(180deg, #ffe76b 0%, #fdb927 55%, #dc8807 100%);
+  border: 2.5px solid #4a2216;
+  color: #3b1912;
+  box-shadow:
+    0 4px 0 #4a2216,
+    inset 0 2.5px 0 rgba(255, 255, 255, 0.65);
+}
+.candy-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+.candy-btn-gold:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #4a2216, inset 0 2px 0 rgba(255, 255, 255, 0.5);
+}
+
+.candy-btn-green {
+  background: linear-gradient(180deg, #62eb8c 0%, #22c55e 52%, #15803d 100%);
+  border: 2.5px solid #133c22;
+  color: #ffffff;
+  box-shadow:
+    0 4px 0 #133c22,
+    inset 0 2.5px 0 rgba(255, 255, 255, 0.55);
+}
+.candy-btn-green:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+.candy-btn-green:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #133c22, inset 0 2px 0 rgba(255, 255, 255, 0.4);
+}
+
+.candy-btn-purple {
+  background: linear-gradient(180deg, #c684ff 0%, #9333ea 55%, #6b21a8 100%);
+  border: 2.5px solid #2e1047;
+  color: #ffffff;
+  box-shadow:
+    0 4px 0 #2e1047,
+    inset 0 2.5px 0 rgba(255, 255, 255, 0.48);
+}
+.candy-btn-purple:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.candy-btn-purple:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #2e1047, inset 0 2px 0 rgba(255, 255, 255, 0.4);
+}
+
+.candy-btn-cream {
+  background: linear-gradient(180deg, #ffffff 0%, #faebd7 100%);
+  border: 2.5px solid #4a2216;
+  color: #3b1912;
+  box-shadow:
+    0 3px 0 #4a2216,
+    inset 0 2px 0 rgba(255, 255, 255, 0.9);
+}
+.candy-btn-cream:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fffdf9 0%, #ffe6c9 100%);
+}
+.candy-btn-cream:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #4a2216;
+}
+
+.candy-btn-locked {
+  background: linear-gradient(180deg, #e7e5e4 0%, #cbd5e1 55%, #94a3b8 100%);
+  border: 2.5px solid #475569;
+  color: #334155;
+  box-shadow:
+    0 3px 0 #475569,
+    inset 0 2px 0 rgba(255, 255, 255, 0.7);
 }
 
 .font-candy-num {
@@ -88,14 +237,14 @@ body,
 
 .text-stroke-candy {
   paint-order: stroke fill;
-  -webkit-text-stroke: 4px #3b1732;
-  text-shadow: 0 3px 0 #3b1732;
+  -webkit-text-stroke: 4px #3f1c16;
+  text-shadow: 0 3px 0 #3f1c16;
 }
 
 .text-stroke-sm {
   paint-order: stroke fill;
-  -webkit-text-stroke: 2.5px #3b1732;
-  text-shadow: 0 2px 0 #3b1732;
+  -webkit-text-stroke: 2.5px #3f1c16;
+  text-shadow: 0 2px 0 #3f1c16;
 }
 
 @keyframes lollipop-spin {
@@ -155,7 +304,7 @@ body,
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-5px);
+    transform: translateY(-4px);
   }
 }
 

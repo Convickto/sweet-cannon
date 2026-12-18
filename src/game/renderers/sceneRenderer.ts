@@ -3,10 +3,15 @@ import {
   getActiveLaneYs,
   getBridgeLaneLayouts,
   getStageLaneCount,
+  getUltimateCrestPos,
   nearestLaneIndex,
 } from '../rules';
 import { BRIDGE_LANE_THEMES, PALETTE, WORLD_WORKSHOP_THEMES } from '../theme';
-import type { SceneRenderView } from './renderTypes';
+import type {
+  BattleSpeechRenderView,
+  OnboardingGuideRenderView,
+  SceneRenderView,
+} from './renderTypes';
 
 interface StaticLayerCache {
   key: string;
@@ -194,7 +199,6 @@ export function renderParallaxBackground(
   // Underground Confectionery Workshop backdrop below the battle bridge
   if (isActivePlay) {
     const wt = WORLD_WORKSHOP_THEMES[view.world.id] ?? WORLD_WORKSHOP_THEMES[1];
-    const workshopTop = BALANCE.BATTLE_LANE_BOTTOM;
     const centerX = w * 0.5;
     ctx.globalAlpha = 1;
 
@@ -1146,6 +1150,39 @@ function renderCandyCastleDynamic(
       ctx.arc(towerCenterX, bridgeTop + 60, 5.4 * Math.max(0.25, ovenNorm), 0, Math.PI * 2);
       ctx.fill();
     }
+
+    if (view.ultimateReady) {
+      const crest = getUltimateCrestPos(view.heroX, battleLeft);
+      const pulse = 0.88 + Math.sin(view.simTime * 6.5) * 0.12;
+      ctx.save();
+      ctx.translate(crest.x, crest.y);
+      ctx.fillStyle = 'rgba(255, 214, 59, 0.32)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 18 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = PALETTE.goldHighlight;
+      ctx.strokeStyle = PALETTE.outlineInk;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const rad = (i % 2 === 0 ? 12.5 : 5.6) * pulse;
+        const ang = (i * Math.PI) / 5 - Math.PI / 2;
+        const sx = Math.cos(ang) * rad;
+        const sy = Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff5f8';
+      ctx.beginPath();
+      ctx.arc(-2.5, -2.5, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 }
 
@@ -1322,5 +1359,345 @@ export function renderDangerLine(ctx: CanvasRenderingContext2D, view: SceneRende
   ctx.moveTo(dangerX, BALANCE.BATTLE_LANE_TOP + 6);
   ctx.lineTo(dangerX, BALANCE.BATTLE_LANE_BOTTOM - 16);
   ctx.stroke();
+  ctx.restore();
+}
+
+function drawTouchCursorCircle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  pulse: number,
+  color = '#ffd63b'
+): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.4;
+  ctx.globalAlpha = 0.35 + (1 - pulse) * 0.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 12 + pulse * 14, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.globalAlpha = 0.95;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = PALETTE.outlineInk;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(x - 2.5, y - 2.5, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawGuideTag(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  text: string,
+  accent = '#ffd63b'
+): void {
+  ctx.save();
+  ctx.font = '800 15px "Baloo 2", sans-serif';
+  const tw = ctx.measureText(text).width + 22;
+  const rx = x - tw / 2;
+  const ry = y - 14;
+  ctx.fillStyle = 'rgba(36, 13, 30, 0.92)';
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.roundRect(rx, ry, tw, 28, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff5f8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y + 0.5);
+  ctx.restore();
+}
+
+export function renderOnboardingVisualGuide(
+  ctx: CanvasRenderingContext2D,
+  guide: OnboardingGuideRenderView
+): void {
+  const t = guide.reduceMotion ? 0.35 : guide.simTime;
+  const pulse = guide.reduceMotion ? 0.3 : (t * 1.15) % 1;
+  const sway = guide.reduceMotion ? 0 : Math.sin(t * 3.1);
+
+  ctx.save();
+
+  if (guide.step === 'aim_cannon') {
+    // Highlight chamber multiplier path + animated horizontal swipe cursor under cannon
+    ctx.strokeStyle = 'rgba(255, 214, 59, 0.72)';
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.roundRect(226, 512, 168, 128, 14);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const dragX = guide.cannonX + sway * 54;
+    const dragY = BALANCE.CANNON_Y + 42;
+    ctx.strokeStyle = 'rgba(255, 214, 59, 0.65)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(guide.cannonX - 58, dragY);
+    ctx.lineTo(guide.cannonX + 58, dragY);
+    ctx.stroke();
+    drawTouchCursorCircle(ctx, dragX, dragY, pulse, '#ffd63b');
+    drawGuideTag(ctx, guide.cannonX, dragY + 28, '◄ Arraste para mirar ►', '#ffd63b');
+  } else if (guide.step === 'watch_straws') {
+    // Highlight straw intake mouth and upward candy flow chevrons
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+    ctx.lineWidth = 2.8;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.arc(guide.strawMouthX, guide.strawMouthY, 24 + pulse * 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    for (let i = 0; i < 3; i++) {
+      const flow = ((t * 0.9 + i * 0.33) % 1);
+      const ax = guide.strawMouthX + (guide.heroX - guide.strawMouthX) * flow * 0.45;
+      const ay = guide.strawMouthY - flow * 150;
+      ctx.save();
+      ctx.globalAlpha = 1 - flow * 0.65;
+      ctx.strokeStyle = '#67e8d6';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ax - 7, ay + 6);
+      ctx.lineTo(ax, ay - 2);
+      ctx.lineTo(ax + 7, ay + 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawGuideTag(ctx, guide.strawMouthX, guide.strawMouthY + 34, '▲ Doces sobem pelos dutos', '#38bdf8');
+  } else if (guide.step === 'move_hero') {
+    const laneYs = getActiveLaneYs(guide.laneCount);
+    const curLane = nearestLaneIndex(guide.heroY, laneYs);
+    const targetLane = laneYs.length > 1 ? (curLane === 0 ? 1 : 0) : 0;
+    const targetY = laneYs[targetLane] ?? guide.heroY;
+    const tapX = guide.heroX + 122;
+
+    if (laneYs.length > 1) {
+      ctx.strokeStyle = 'rgba(255, 214, 59, 0.78)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.roundRect(guide.heroX + 36, targetY - 40, 220, 80, 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    drawTouchCursorCircle(ctx, tapX, targetY, pulse, '#ffd63b');
+    drawGuideTag(
+      ctx,
+      tapX + 8,
+      targetY - 28,
+      guide.heroControlMode === 'manual' ? 'Toque: mover ou atirar' : 'Toque na faixa p/ mover',
+      '#ffd63b'
+    );
+  } else if (guide.step === 'explore_modes') {
+    // Highlight Jujuba herself with tap ripple
+    ctx.strokeStyle = 'rgba(255, 79, 154, 0.88)';
+    ctx.lineWidth = 2.8;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.arc(guide.heroX, guide.heroY, 44, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    drawTouchCursorCircle(ctx, guide.heroX + 6, guide.heroY + 6, pulse, '#ff4f9a');
+    drawGuideTag(ctx, Math.max(guide.battleLeft + 88, guide.heroX + 56), guide.heroY - 48, 'Toque na Jujuba: Auto / Assist. / Manual', '#ff4f9a');
+  } else if (guide.step === 'two_finger_gestures') {
+    // Two-finger drag animation in chamber for Cannon Auto/Manual
+    const centerX = 310 + sway * 48;
+    const centerY = 665;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(246, centerY);
+    ctx.lineTo(374, centerY);
+    ctx.stroke();
+
+    drawTouchCursorCircle(ctx, centerX - 18, centerY, pulse, '#38bdf8');
+    drawTouchCursorCircle(ctx, centerX + 18, centerY, pulse, '#38bdf8');
+    drawGuideTag(ctx, 310, centerY + 34, '2 dedos + arraste: Canhão Auto/Manual', '#38bdf8');
+
+    // Star crest tap cue (for Ultimate ONLY when unlocked and ready)
+    if (guide.ultimateReady) {
+      const crest = getUltimateCrestPos(guide.heroX, guide.battleLeft);
+      drawTouchCursorCircle(ctx, crest.x, crest.y, pulse, '#ffd63b');
+      drawGuideTag(
+        ctx,
+        Math.max(guide.battleLeft + 105, crest.x + 86),
+        crest.y + 30,
+        '2 dedos ou ★: Chuva de Estrelas',
+        '#ffd63b'
+      );
+    }
+  }
+
+  ctx.restore();
+}
+
+function wrapSpeechLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxLineWidth: number
+): string[] {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxLineWidth || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+export function renderBattleSpeechBubble(
+  ctx: CanvasRenderingContext2D,
+  speech: BattleSpeechRenderView,
+  sceneView: SceneRenderView,
+  heroX: number,
+  heroY: number
+): void {
+  if (!speech.text) return;
+
+  const isHero = speech.speaker === 'hero';
+  const activeEnemies = sceneView.enemies.filter((e) => e.active && !e.dying);
+  const laneYs = getActiveLaneYs(getStageLaneCount(sceneView.stage));
+  const defaultEnemyY = laneYs[0] ?? BALANCE.HERO_Y;
+
+  let targetX = sceneView.enemySpawnX - 44;
+  let targetTopY = defaultEnemyY - 26;
+
+  if (isHero) {
+    targetX = heroX + 14;
+    targetTopY = heroY - 38;
+  } else if (speech.speaker.startsWith('boss_')) {
+    const boss = activeEnemies.find((e) => e.kind === 'boss');
+    if (boss) {
+      targetX = Math.min(sceneView.battleRight - 24, boss.x);
+      targetTopY = boss.y - boss.radius - 10;
+    } else {
+      targetX = sceneView.enemySpawnX - 48;
+      targetTopY = defaultEnemyY - 38;
+    }
+  } else {
+    const sameKind = activeEnemies.filter((e) => e.kind === speech.speaker);
+    const pool = sameKind.length > 0 ? sameKind : activeEnemies;
+    if (pool.length > 0) {
+      const preferredX = (heroX + sceneView.enemySpawnX) * 0.58;
+      let chosen = pool[0];
+      let bestDist = Math.abs(chosen.x - preferredX);
+      for (const candidate of pool) {
+        if (candidate.x <= sceneView.battleRight - 14) {
+          const dist = Math.abs(candidate.x - preferredX);
+          if (dist < bestDist || chosen.x > sceneView.battleRight - 14) {
+            chosen = candidate;
+            bestDist = dist;
+          }
+        }
+      }
+      targetX = Math.max(heroX + 46, Math.min(sceneView.battleRight - 24, chosen.x));
+      targetTopY = chosen.y - chosen.radius - 8;
+    }
+  }
+
+  ctx.save();
+  ctx.font = '800 13.5px "Baloo 2", sans-serif';
+  const spanW = Math.max(220, sceneView.battleRight - sceneView.battleLeft);
+  const maxTextW = Math.min(238, Math.max(156, spanW * 0.44));
+  const lines = wrapSpeechLines(ctx, `“${speech.text}”`, maxTextW);
+  let longestLineW = 0;
+  for (const line of lines) {
+    longestLineW = Math.max(longestLineW, ctx.measureText(line).width);
+  }
+
+  const padX = 12;
+  const padY = 8;
+  const lineH = 17;
+  const bw = Math.min(maxTextW + padX * 2, Math.max(100, longestLineW + padX * 2));
+  const bh = lines.length * lineH + padY * 2;
+  const tailH = 9;
+
+  const minBx = sceneView.battleLeft + 10;
+  const maxBx = sceneView.battleRight - bw - 10;
+  const preferredBx = isHero ? targetX - 18 : targetX - bw * 0.55;
+  const bx = Math.max(minBx, Math.min(maxBx, preferredBx));
+
+  let by = targetTopY - tailH - bh;
+  let tailAtTop = false;
+  if (by < 14) {
+    const belowY = targetTopY + 54;
+    if (belowY + bh <= BALANCE.BATTLE_LANE_BOTTOM + 8) {
+      by = belowY;
+      tailAtTop = true;
+    } else {
+      by = 14;
+    }
+  }
+
+  const tipX = Math.max(bx + 16, Math.min(bx + bw - 16, targetX));
+  const tailBaseY = tailAtTop ? by : by + bh;
+  const tailTipY = tailAtTop ? by - tailH : by + bh + tailH;
+
+  const useDark = speech.isDarkTone && !isHero;
+  const bg = useDark ? 'rgba(36, 13, 30, 0.95)' : 'rgba(255, 255, 255, 0.97)';
+  const stroke = useDark ? '#bef264' : PALETTE.outlineInk;
+  const textCol = useDark ? '#fff5f8' : PALETTE.outlineInk;
+
+  // Soft drop shadow
+  ctx.fillStyle = 'rgba(24, 8, 20, 0.22)';
+  ctx.beginPath();
+  ctx.roundRect(bx + 2, by + 3, bw, bh, 12);
+  ctx.fill();
+
+  // Comic speech bubble box
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  // Seamless directional speech tail pointing to speaker sprite
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(tipX - 6, tailBaseY - (tailAtTop ? -1 : 1));
+  ctx.lineTo(tipX, tailTipY);
+  ctx.lineTo(tipX + 6, tailBaseY - (tailAtTop ? -1 : 1));
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(tipX - 6, tailBaseY);
+  ctx.lineTo(tipX, tailTipY);
+  ctx.lineTo(tipX + 6, tailBaseY);
+  ctx.stroke();
+
+  // Text lines
+  ctx.fillStyle = textCol;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], bx + padX, by + padY + i * lineH);
+  }
+
   ctx.restore();
 }

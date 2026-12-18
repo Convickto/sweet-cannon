@@ -313,19 +313,19 @@ export function renderChibiHero(
   if (view.heroCalloutTimer > 0 && view.heroCallout) {
     const alpha = Math.min(1, view.heroCalloutTimer / 0.28);
     ctx.globalAlpha = alpha;
-    ctx.font = '700 11.5px "Baloo 2", sans-serif';
-    const tw = ctx.measureText(view.heroCallout).width + 14;
+    ctx.font = '800 14px "Baloo 2", sans-serif';
+    const tw = ctx.measureText(view.heroCallout).width + 18;
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = PALETTE.outlineInk;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.roundRect(24, -46, tw, 19, 8);
+    ctx.roundRect(24, -49, tw, 23, 9);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = PALETTE.outlineInk;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(view.heroCallout, 24 + tw / 2, -36.5);
+    ctx.fillText(view.heroCallout, 24 + tw / 2, -37.5);
     ctx.globalAlpha = 1;
   }
 
@@ -370,6 +370,38 @@ export function renderChibiHero(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(countText, iconX + 8, badgeY + 0.5);
+    ctx.restore();
+  }
+
+  if (view.screenState === 'playing' && view.heroControlMode) {
+    const modeLabel =
+      view.heroControlMode === 'manual'
+        ? 'MANUAL'
+        : view.heroControlMode === 'assisted'
+          ? 'ASSIST.'
+          : 'AUTO';
+    const badgeColor =
+      view.heroControlMode === 'manual'
+        ? '#ffd63b'
+        : view.heroControlMode === 'assisted'
+          ? '#ff4f9a'
+          : '#45d9b8';
+    const textColor = view.heroControlMode === 'assisted' ? '#ffffff' : PALETTE.outlineInk;
+    ctx.save();
+    ctx.font = '800 10.5px "Nunito", "Baloo 2", sans-serif';
+    const bw = Math.max(44, ctx.measureText(modeLabel).width + 12);
+    const by = y + 34;
+    ctx.fillStyle = badgeColor;
+    ctx.strokeStyle = PALETTE.outlineInk;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(view.heroX - bw / 2, by - 8, bw, 16, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = textColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(modeLabel, view.heroX, by + 0.4);
     ctx.restore();
   }
 }
@@ -941,28 +973,29 @@ export function renderConfectionerCannon(
   if (view.screenState === 'playing' && (!view.autoFire || view.cannonAmmoReserve > 0)) {
     const caps = computeStorageCapacities(view.evolutionRanks);
     const reserveText = `${view.cannonAmmoReserve}/${caps.cannonMax}`;
+    const displayLabel = view.autoFire ? reserveText : `MAN ${reserveText}`;
     const full = view.cannonAmmoReserve >= caps.cannonMax;
-    const pillW = Math.max(54, reserveText.length * 8.5 + 18);
+    const pillW = Math.max(58, displayLabel.length * 8.2 + 18);
     ctx.fillStyle = full ? PALETTE.goldHighlight : PALETTE.outlineInk;
     ctx.strokeStyle = full ? PALETTE.outlineInk : PALETTE.mintAccent;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.roundRect(-pillW / 2, 26, pillW, 20, 8);
+    ctx.roundRect(-pillW / 2, 26, pillW, 21, 8);
     ctx.fill();
     ctx.stroke();
 
     if (!full && view.cannonChargeProgress > 0.05) {
       ctx.fillStyle = PALETTE.mintAccent;
       ctx.beginPath();
-      ctx.roundRect(-pillW / 2 + 4, 42.5, Math.max(3, (pillW - 8) * view.cannonChargeProgress), 2.2, 1.1);
+      ctx.roundRect(-pillW / 2 + 4, 43.5, Math.max(3, (pillW - 8) * view.cannonChargeProgress), 2.2, 1.1);
       ctx.fill();
     }
 
-    ctx.font = '400 13px "Lilita One", "Baloo 2", sans-serif';
+    ctx.font = '400 13.5px "Lilita One", "Baloo 2", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = full ? PALETTE.outlineInk : '#ffffff';
-    ctx.fillText(reserveText, 0, 36);
+    ctx.fillText(displayLabel, 0, 36.5);
   }
 
   ctx.restore();

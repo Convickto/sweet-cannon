@@ -1647,8 +1647,8 @@ export function computeWaveBannerPlacement(
 ): WaveBannerPlacement {
   const safeW = Math.max(320, viewportW);
   const safeH = Math.max(480, viewportH);
-  const topBarH = safeW < 640 ? 48 : 52;
-  const bottomDockH = safeW < 768 ? 84 : 50;
+  const topBarH = safeW < 640 ? 52 : 52;
+  const bottomDockH = safeW < 768 ? 48 : 50;
   const canvasH = Math.max(220, safeH - topBarH - bottomDockH);
 
   const viewTop = 74;
