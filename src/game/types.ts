@@ -406,6 +406,8 @@ export interface RunHudSnapshot {
   fireModeMaxSec: number;
   waveMutator: WaveMutatorId;
   enemiesPresent: boolean;
+  ultimateUnlocked: boolean;
+  ultimateTempNorm: number;
   ultimateReady: boolean;
   ultimateUsed: boolean;
   dangerWarning: boolean;

@@ -270,6 +270,8 @@ export interface SceneRenderView {
   castleHp: number;
   castleMaxHp: number;
   ovenCharge: number;
+  ultimateUnlocked: boolean;
+  ultimateTempNorm: number;
   ultimateReady: boolean;
   portalHitFlash: number;
   portalHp: number;

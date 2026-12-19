@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addUltimateTemperature,
   advanceCannonManualCharge,
   buildEnemyFormation,
   circlesCollide,
@@ -32,6 +33,7 @@ import {
   computeStarsEarned,
   computeStorageCapacities,
   computeStrawDeliveryBonus,
+  computeWaveClearTempGain,
   CORRIDOR_BOUNDS,
   cycleHeroControlMode,
   doesProjectileHitEnemy,
@@ -51,6 +53,7 @@ import {
   getStageById,
   getStageLaneCount,
   getUltimateCrestPos,
+  getUltimateThermometerRect,
   isHeroDirectTap,
   isUltimateCrestTap,
   nearestLaneIndex,
@@ -64,6 +67,10 @@ import {
   stepHeroLane,
   stepHeroManualReturnTimer,
   traceCannonAimPath,
+  ULTIMATE_TEMP_BOSS_SHELL_BREAK,
+  ULTIMATE_TEMP_LOCK_BREAK,
+  ULTIMATE_TEMP_MAX,
+  ULTIMATE_TEMP_PASSIVE_PER_SEC,
   updateLaneTaintFront,
   xpRequiredForLevel,
   type BumperSnapshot,
@@ -73,6 +80,7 @@ import {
 } from './rules';
 import { CANDIES, STAGES, WORLDS } from './catalog';
 import { selectHeroSpriteFrame } from './heroSprites';
+import { resolveMusicTransition, TRACK_URLS } from './audio';
 
 test('computeProjectileDamage applies evolution, crit, shred, and spectral resistance', () => {
   const base = computeProjectileDamage({
@@ -1350,4 +1358,65 @@ test('all 6 world bosses last at least 120s at 80% accuracy with world-appropria
     assert.ok(ttkSec <= 165, `world ${m.id} (${world.bossName}) TTK=${ttkSec.toFixed(1)}s should not drag excessively`);
   }
 });
+
+test('castle thermometer temperature clamps cleanly, rewards spotless waves, and covers the full tube hitbox', () => {
+  assert.equal(addUltimateTemperature(0, 12), 12);
+  assert.equal(addUltimateTemperature(92, 20), ULTIMATE_TEMP_MAX);
+  assert.equal(addUltimateTemperature(40, -10), 40);
+  assert.equal(addUltimateTemperature(40, Number.NaN), 40);
+
+  assert.equal(computeWaveClearTempGain(true), 18);
+  assert.equal(computeWaveClearTempGain(false), 32);
+  assert.ok(ULTIMATE_TEMP_PASSIVE_PER_SEC > 0);
+  assert.ok(ULTIMATE_TEMP_LOCK_BREAK > 0);
+  assert.ok(ULTIMATE_TEMP_BOSS_SHELL_BREAK > ULTIMATE_TEMP_LOCK_BREAK);
+
+  const heroX = 74;
+  const battleLeft = 0;
+  const thermo = getUltimateThermometerRect(heroX, battleLeft);
+  assert.ok(thermo.bottomY > thermo.topY);
+  assert.equal(isUltimateCrestTap(thermo.x, (thermo.topY + thermo.bottomY) / 2, heroX, battleLeft), true);
+  assert.equal(isUltimateCrestTap(thermo.x, thermo.bulbCy, heroX, battleLeft), true);
+  assert.equal(isUltimateCrestTap(heroX, 266, heroX, battleLeft), false);
+});
+
+test('resolveMusicTransition always restarts boss and ambient tracks on transition and preserves victory fanfare', () => {
+  // New boss spawns from calm/combat: restart boss track from 0
+  assert.deepEqual(
+    resolveMusicTransition({ prevIntensity: 2, nextIntensity: 3, fanfareActive: false }),
+    { resetBossTime: true, resetBgTime: false, delayBgForFanfare: false }
+  );
+  // Explicit restart on boss track (back-to-back boss spawn): restart boss track
+  assert.deepEqual(
+    resolveMusicTransition({ prevIntensity: 3, nextIntensity: 3, restart: true, fanfareActive: false }),
+    { resetBossTime: true, resetBgTime: false, delayBgForFanfare: false }
+  );
+  // Unpause during boss fight: resume seamlessly without resetting
+  assert.deepEqual(
+    resolveMusicTransition({ prevIntensity: 3, nextIntensity: 3, restart: false, fanfareActive: false }),
+    { resetBossTime: false, resetBgTime: false, delayBgForFanfare: false }
+  );
+  // Returning from boss to normal ambient track: reset both boss and ambient to 0
+  assert.deepEqual(
+    resolveMusicTransition({ prevIntensity: 3, nextIntensity: 1, fanfareActive: false }),
+    { resetBossTime: true, resetBgTime: true, delayBgForFanfare: false }
+  );
+  // Boss defeat -> gameover while victory fanfare is playing: delay ambient until fanfare finishes
+  assert.deepEqual(
+    resolveMusicTransition({ prevIntensity: 1, nextIntensity: 1, fanfareActive: true }),
+    { resetBossTime: false, resetBgTime: false, delayBgForFanfare: true }
+  );
+  // Player starts a new combat run immediately during fanfare: cancel delay and play right away
+  assert.deepEqual(
+    resolveMusicTransition({ prevIntensity: 1, nextIntensity: 2, fanfareActive: true }),
+    { resetBossTime: false, resetBgTime: false, delayBgForFanfare: false }
+  );
+
+  // Uploaded soundtrack paths are wired accurately
+  assert.equal(TRACK_URLS.bgm, '/assets/aistudio/Gentle_Garden_Loop_c519be55.m4a');
+  assert.equal(TRACK_URLS.boss, '/assets/aistudio/Final_Bow_449cabf1.m4a');
+  assert.equal(TRACK_URLS.victory, '/assets/aistudio/Victory_Loop_79536afe.m4a');
+});
+
+
 

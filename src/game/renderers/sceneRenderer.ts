@@ -4,6 +4,7 @@ import {
   getBridgeLaneLayouts,
   getStageLaneCount,
   getUltimateCrestPos,
+  getUltimateThermometerRect,
   nearestLaneIndex,
 } from '../rules';
 import { BRIDGE_LANE_THEMES, PALETTE, WORLD_WORKSHOP_THEMES } from '../theme';
@@ -1141,32 +1142,155 @@ function renderCandyCastleDynamic(
 
     if (view.stage.objectiveKind === 'charge_oven') {
       const ovenNorm = Math.max(0, Math.min(1, view.ovenCharge / 100));
+      const ovenX = view.ultimateUnlocked ? castleFrontX - 7 : towerCenterX;
       ctx.fillStyle = PALETTE.outlineInk;
       ctx.beginPath();
-      ctx.arc(towerCenterX, bridgeTop + 60, 8, 0, Math.PI * 2);
+      ctx.arc(ovenX, bridgeTop + 60, 5.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = ovenNorm >= 0.8 ? PALETTE.goldHighlight : '#fb923c';
       ctx.beginPath();
-      ctx.arc(towerCenterX, bridgeTop + 60, 5.4 * Math.max(0.25, ovenNorm), 0, Math.PI * 2);
+      ctx.arc(ovenX, bridgeTop + 60, 3.8 * Math.max(0.25, ovenNorm), 0, Math.PI * 2);
       ctx.fill();
     }
 
-    if (view.ultimateReady) {
+    if (view.ultimateUnlocked) {
+      const thermo = getUltimateThermometerRect(view.heroX, battleLeft);
       const crest = getUltimateCrestPos(view.heroX, battleLeft);
-      const pulse = 0.88 + Math.sin(view.simTime * 6.5) * 0.12;
-      ctx.save();
-      ctx.translate(crest.x, crest.y);
-      ctx.fillStyle = 'rgba(255, 214, 59, 0.32)';
-      ctx.beginPath();
-      ctx.arc(0, 0, 18 * pulse, 0, Math.PI * 2);
-      ctx.fill();
+      const tempNorm = Math.max(0, Math.min(1, view.ultimateTempNorm));
+      const isReady = view.ultimateReady;
+      const pulse = isReady ? 0.9 + Math.sin(view.simTime * 7.2) * 0.1 : 1;
+      const tubeH = Math.max(10, thermo.bottomY - thermo.topY);
+      const halfW = thermo.width / 2;
 
-      ctx.fillStyle = PALETTE.goldHighlight;
-      ctx.strokeStyle = PALETTE.outlineInk;
+      ctx.save();
+
+      // Warm outer halo when near max or ready
+      if (tempNorm >= 0.65 || isReady) {
+        const haloAlpha = isReady
+          ? 0.28 + Math.sin(view.simTime * 6.5) * 0.14
+          : (tempNorm - 0.65) * 0.45;
+        ctx.fillStyle = isReady
+          ? `rgba(255, 214, 59, ${haloAlpha.toFixed(3)})`
+          : `rgba(255, 71, 155, ${haloAlpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(thermo.x - halfW - 5, thermo.topY - 6, thermo.width + 10, tubeH + thermo.bulbRadius * 2 + 12, 12);
+        ctx.fill();
+      }
+
+      // Outer glass casing (tube + bulb)
+      ctx.fillStyle = 'rgba(32, 11, 18, 0.88)';
+      ctx.strokeStyle = isReady ? PALETTE.goldHighlight : PALETTE.outlineInk;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
+      ctx.roundRect(thermo.x - halfW - 2, thermo.topY - 2, thermo.width + 4, tubeH + 14, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(thermo.x, thermo.bulbCy, thermo.bulbRadius + 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Liquid color ramp based on temperature
+      const liquidGrad = ctx.createLinearGradient(0, thermo.bulbCy + thermo.bulbRadius, 0, thermo.topY);
+      if (isReady) {
+        liquidGrad.addColorStop(0, '#ff479b');
+        liquidGrad.addColorStop(0.45, '#ff9d2e');
+        liquidGrad.addColorStop(1, '#fff7b8');
+      } else if (tempNorm >= 0.7) {
+        liquidGrad.addColorStop(0, '#be123c');
+        liquidGrad.addColorStop(0.55, '#ff479b');
+        liquidGrad.addColorStop(1, '#ffd166');
+      } else if (tempNorm >= 0.35) {
+        liquidGrad.addColorStop(0, '#c2410c');
+        liquidGrad.addColorStop(1, '#fbbf24');
+      } else {
+        liquidGrad.addColorStop(0, '#b45309');
+        liquidGrad.addColorStop(1, '#fcd34d');
+      }
+
+      // Bulb liquid fill
+      ctx.fillStyle = liquidGrad;
+      ctx.beginPath();
+      ctx.arc(thermo.x, thermo.bulbCy, thermo.bulbRadius - 1.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rising mercury column
+      if (tempNorm > 0.01) {
+        const fillH = Math.max(4, tubeH * tempNorm);
+        const fillTopY = thermo.bottomY - fillH;
+        ctx.fillStyle = liquidGrad;
+        ctx.beginPath();
+        ctx.roundRect(thermo.x - halfW + 1.2, fillTopY, thermo.width - 2.4, fillH + 10, 4);
+        ctx.fill();
+
+        // Boiling shimmer bubbles inside heated column
+        if (tempNorm >= 0.35 && !view.reduceMotion) {
+          ctx.fillStyle = 'rgba(255, 255, 240, 0.7)';
+          const bubbleCount = isReady ? 4 : 2;
+          for (let b = 0; b < bubbleCount; b++) {
+            const phase = (view.simTime * (isReady ? 1.8 : 0.95) + b * 0.31) % 1;
+            const by = thermo.bottomY - phase * fillH;
+            const bx = thermo.x + Math.sin(view.simTime * 5 + b * 2.1) * 1.8;
+            ctx.beginPath();
+            ctx.arc(bx, by, isReady ? 1.8 : 1.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Graduation tick marks (25%, 50%, 75%)
+      ctx.strokeStyle = 'rgba(255, 248, 238, 0.65)';
+      ctx.lineWidth = 1.2;
+      for (const mark of [0.25, 0.5, 0.75]) {
+        const my = Math.round(thermo.bottomY - tubeH * mark) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(thermo.x - halfW + 0.5, my);
+        ctx.lineTo(thermo.x - 1, my);
+        ctx.stroke();
+      }
+
+      // Glass gloss streak on tube and bulb
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(thermo.x + halfW - 2.2, thermo.topY + 4);
+      ctx.lineTo(thermo.x + halfW - 2.2, thermo.bottomY - 4);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.beginPath();
+      ctx.arc(thermo.x - 3.2, thermo.bulbCy - 3.2, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Percent label tucked cleanly below the bulb above HP bar
+      const pctText = isReady ? 'MAX!' : `${Math.round(tempNorm * 100)}%`;
+      ctx.font = '800 8.5px "Fredoka", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = PALETTE.outlineInk;
+      ctx.lineWidth = 2.6;
+      ctx.strokeText(pctText, thermo.x, thermo.bulbCy + thermo.bulbRadius + 9);
+      ctx.fillStyle = isReady ? '#ffd63b' : '#fff7ed';
+      ctx.fillText(pctText, thermo.x, thermo.bulbCy + thermo.bulbRadius + 9);
+
+      // Crown star crest at top of thermometer (dimmed while heating, glowing gold at 100%)
+      ctx.translate(crest.x, crest.y);
+      if (isReady) {
+        ctx.fillStyle = 'rgba(255, 214, 59, 0.36)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 18 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = isReady ? PALETTE.goldHighlight : '#785a4d';
+      ctx.strokeStyle = PALETTE.outlineInk;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
       for (let i = 0; i < 10; i++) {
-        const rad = (i % 2 === 0 ? 12.5 : 5.6) * pulse;
+        const outer = isReady ? 12.5 : 8.5;
+        const inner = isReady ? 5.6 : 4.0;
+        const rad = (i % 2 === 0 ? outer : inner) * pulse;
         const ang = (i * Math.PI) / 5 - Math.PI / 2;
         const sx = Math.cos(ang) * rad;
         const sy = Math.sin(ang) * rad;
@@ -1177,10 +1301,12 @@ function renderCandyCastleDynamic(
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#fff5f8';
-      ctx.beginPath();
-      ctx.arc(-2.5, -2.5, 2.2, 0, Math.PI * 2);
-      ctx.fill();
+      if (isReady) {
+        ctx.fillStyle = '#fff5f8';
+        ctx.beginPath();
+        ctx.arc(-2.5, -2.5, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
   }

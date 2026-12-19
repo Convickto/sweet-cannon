@@ -62,8 +62,8 @@ export const MECHANIC_TIPS: Record<MechanicTipId, MechanicTipDef> = {
   },
   ultimate_ready: {
     id: 'ultimate_ready',
-    title: 'Especial Desbloqueado: Chuva ★',
-    message: 'Toque com 2 dedos na tela ou toque na estrela ★ (ou tecla Q) para ativar!',
+    title: 'Termômetro no Máximo: Chuva ★',
+    message: 'Toque no termômetro do castelo, dê 2 dedos na tela ou aperte [Q] para ativar!',
     actionRequired: true,
   },
   lane_switch: {

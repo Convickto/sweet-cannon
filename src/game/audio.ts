@@ -6,6 +6,40 @@ export function shouldAllowSfx(lastAtSec: number, nowSec: number, minGapSec: num
   return nowSec - lastAtSec >= minGapSec;
 }
 
+export interface MusicTransitionDecision {
+  resetBossTime: boolean;
+  resetBgTime: boolean;
+  delayBgForFanfare: boolean;
+}
+
+export function resolveMusicTransition(input: {
+  prevIntensity: 1 | 2 | 3;
+  nextIntensity: 1 | 2 | 3;
+  restart?: boolean;
+  fanfareActive: boolean;
+}): MusicTransitionDecision {
+  if (input.nextIntensity === 3) {
+    return {
+      resetBossTime: input.prevIntensity !== 3 || Boolean(input.restart),
+      resetBgTime: false,
+      delayBgForFanfare: false,
+    };
+  }
+  const returningFromBoss = input.prevIntensity === 3;
+  return {
+    resetBossTime: returningFromBoss,
+    resetBgTime: returningFromBoss || Boolean(input.restart),
+    delayBgForFanfare: input.fanfareActive && input.nextIntensity === 1,
+  };
+}
+
+export const TRACK_URLS = {
+  bgm: '/assets/aistudio/Gentle_Garden_Loop_c519be55.m4a',
+  boss: '/assets/aistudio/Final_Bow_449cabf1.m4a',
+  victory: '/assets/aistudio/Victory_Loop_79536afe.m4a',
+} as const;
+
+export const VICTORY_FANFARE_DURATION_MS = 9000;
 const MAX_ACTIVE_SFX_VOICES = 14;
 
 class CandyAudioEngine {
@@ -18,9 +52,10 @@ class CandyAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
 
   private muted = false;
-  private musicTimer: number | null = null;
-  private stepIndex = 0;
-  private musicIntensity = 1; // 1 = title/calm (Cosmo Canyon acoustic/flute atmospheric style), 2 = combat (rhythmic pulse), 3 = boss (epic emotional journey)
+  private victoryResumeTimer: number | null = null;
+  private victoryFanfareActive = false;
+  private musicStopped = false;
+  private musicIntensity: 1 | 2 | 3 = 1; // 1 = title/calm, 2 = combat, 3 = boss
   private settings: AccessibilitySettings | null = null;
 
   private activeSfxVoices = 0;
@@ -31,7 +66,7 @@ class CandyAudioEngine {
 
   private bgAudio: HTMLAudioElement | null = null;
   private bossAudio: HTMLAudioElement | null = null;
-  private mediaSourceConnected = false;
+  private victoryAudio: HTMLAudioElement | null = null;
 
   unlock(): void {
     if (typeof window === 'undefined') return;
@@ -60,6 +95,13 @@ class CandyAudioEngine {
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
+    }
+    if (this.musicStopped) return;
+    if (this.victoryFanfareActive) {
+      if (this.victoryAudio && this.victoryAudio.paused && !this.muted) {
+        void this.victoryAudio.play().catch(() => {});
+      }
+      return;
     }
     if (this.musicIntensity === 3) {
       if (this.bossAudio && this.bossAudio.paused && !this.muted) {
@@ -97,13 +139,18 @@ class CandyAudioEngine {
     this.musicGain.gain.setTargetAtTime(music, now, 0.03);
     this.sfxGain.gain.setTargetAtTime(sfx, now, 0.03);
 
+    const musicVol = settings?.musicVolume ?? 0.55;
     if (this.bgAudio) {
       this.bgAudio.muted = this.muted;
-      this.bgAudio.volume = Math.max(0, Math.min(1, (settings?.musicVolume ?? 0.55) * 0.75));
+      this.bgAudio.volume = Math.max(0, Math.min(1, musicVol * 0.78));
     }
     if (this.bossAudio) {
       this.bossAudio.muted = this.muted;
-      this.bossAudio.volume = Math.max(0, Math.min(1, (settings?.musicVolume ?? 0.55) * 0.85));
+      this.bossAudio.volume = Math.max(0, Math.min(1, musicVol * 0.85));
+    }
+    if (this.victoryAudio) {
+      this.victoryAudio.muted = this.muted;
+      this.victoryAudio.volume = Math.max(0, Math.min(1, musicVol * 0.85));
     }
 
     if (settings?.monoAudio && !this.monoMerger && this.limiter) {
@@ -119,6 +166,7 @@ class CandyAudioEngine {
     this.muted = muted;
     if (this.bgAudio) this.bgAudio.muted = muted;
     if (this.bossAudio) this.bossAudio.muted = muted;
+    if (this.victoryAudio) this.victoryAudio.muted = muted;
     this.applySettings(this.settings);
   }
 
@@ -126,99 +174,195 @@ class CandyAudioEngine {
     return this.muted;
   }
 
-  setMusicIntensity(level: 1 | 2 | 3): void {
+  private clearVictoryTimer(): void {
+    if (this.victoryResumeTimer !== null) {
+      window.clearTimeout(this.victoryResumeTimer);
+      this.victoryResumeTimer = null;
+    }
+    if (this.victoryAudio) {
+      try { this.victoryAudio.pause(); } catch {}
+      this.resetElementTime(this.victoryAudio);
+    }
+    this.victoryFanfareActive = false;
+  }
+
+  private ensureBgAudio(): HTMLAudioElement | null {
+    if (this.bgAudio) return this.bgAudio;
+    if (typeof window === 'undefined') return null;
+    try {
+      const audio = new Audio(TRACK_URLS.bgm);
+      audio.loop = true;
+      audio.preload = 'auto';
+      this.bgAudio = audio;
+    } catch (e) {
+      console.warn('Failed to load BGM soundtrack:', e);
+    }
+    return this.bgAudio;
+  }
+
+  private ensureBossAudio(): HTMLAudioElement | null {
+    if (this.bossAudio) return this.bossAudio;
+    if (typeof window === 'undefined') return null;
+    try {
+      const boss = new Audio(TRACK_URLS.boss);
+      boss.loop = true;
+      boss.preload = 'auto';
+      this.bossAudio = boss;
+    } catch (e) {
+      console.warn('Failed to load boss soundtrack:', e);
+    }
+    return this.bossAudio;
+  }
+
+  private ensureVictoryAudio(): HTMLAudioElement | null {
+    if (this.victoryAudio) return this.victoryAudio;
+    if (typeof window === 'undefined') return null;
+    try {
+      const victory = new Audio(TRACK_URLS.victory);
+      victory.loop = false;
+      victory.preload = 'auto';
+      victory.addEventListener('ended', () => {
+        if (!this.victoryFanfareActive) return;
+        this.finishVictoryAndRestartBgm();
+      });
+      this.victoryAudio = victory;
+    } catch (e) {
+      console.warn('Failed to load victory soundtrack:', e);
+    }
+    return this.victoryAudio;
+  }
+
+  private finishVictoryAndRestartBgm(): void {
+    if (this.victoryResumeTimer !== null) {
+      window.clearTimeout(this.victoryResumeTimer);
+      this.victoryResumeTimer = null;
+    }
+    this.victoryFanfareActive = false;
+    if (this.musicStopped || this.muted || this.musicIntensity === 3) return;
+    const bg = this.ensureBgAudio();
+    if (bg) {
+      this.resetElementTime(bg);
+      bg.muted = this.muted;
+      bg.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.78));
+      void bg.play().catch(() => {});
+    }
+  }
+
+  private resetElementTime(audio: HTMLAudioElement | null): void {
+    if (!audio) return;
+    try {
+      audio.currentTime = 0;
+    } catch {
+      // Ignore if metadata not loaded yet
+    }
+  }
+
+  setMusicIntensity(level: 1 | 2 | 3, options?: { restart?: boolean }): void {
+    const decision = resolveMusicTransition({
+      prevIntensity: this.musicIntensity,
+      nextIntensity: level,
+      restart: options?.restart,
+      fanfareActive: this.victoryFanfareActive,
+    });
     this.musicIntensity = level;
-    const musicVol = (this.settings?.musicVolume ?? 0.55) * 0.75;
+    this.musicStopped = false;
+    const musicVol = this.settings?.musicVolume ?? 0.55;
+
     if (level === 3) {
+      this.clearVictoryTimer();
       if (this.bgAudio) {
         try { this.bgAudio.pause(); } catch {}
       }
-      if (!this.bossAudio && typeof window !== 'undefined') {
-        try {
-          const boss = new Audio('/assets/aistudio/Chefe_sound_1e915a3e.mp3');
-          boss.loop = true;
-          boss.preload = 'auto';
-          this.bossAudio = boss;
-        } catch (e) {
-          console.warn('Failed to load boss soundtrack:', e);
+      const boss = this.ensureBossAudio();
+      if (boss) {
+        if (decision.resetBossTime) {
+          this.resetElementTime(boss);
+        }
+        boss.muted = this.muted;
+        boss.volume = Math.max(0, Math.min(1, musicVol * 0.85));
+        if (!this.muted) {
+          void boss.play().catch(() => {});
         }
       }
-      if (this.bossAudio && !this.muted) {
-        this.bossAudio.volume = Math.max(0, Math.min(1, musicVol * 1.15));
-        void this.bossAudio.play().catch(() => {});
+      return;
+    }
+
+    if (this.bossAudio) {
+      try { this.bossAudio.pause(); } catch {}
+      if (decision.resetBossTime) {
+        this.resetElementTime(this.bossAudio);
       }
-    } else {
-      if (this.bossAudio) {
-        try { this.bossAudio.pause(); } catch {}
+    }
+
+    if (decision.delayBgForFanfare) {
+      // Keep victory track playing cleanly; ambient BGM starts from 0 when victory finishes.
+      if (this.bgAudio) {
+        try { this.bgAudio.pause(); } catch {}
+        this.resetElementTime(this.bgAudio);
       }
-      if (this.bgAudio && !this.muted) {
-        this.bgAudio.volume = Math.max(0, Math.min(1, musicVol));
-        void this.bgAudio.play().catch(() => {});
+      return;
+    }
+
+    this.clearVictoryTimer();
+    const bg = this.ensureBgAudio();
+    if (bg) {
+      if (decision.resetBgTime) {
+        this.resetElementTime(bg);
+      }
+      bg.muted = this.muted;
+      bg.volume = Math.max(0, Math.min(1, musicVol * 0.78));
+      if (!this.muted) {
+        void bg.play().catch(() => {});
       }
     }
   }
 
-  startMusic(): void {
-    this.unlock();
-    if (!this.bgAudio && typeof window !== 'undefined') {
-      try {
-        const audio = new Audio('/assets/aistudio/Grava__o_de_18.2s__Dec_17___6_09_PM__3d3eeb2d.mp3');
-        audio.loop = true;
-        audio.preload = 'auto';
-        if (this.ctx && this.musicGain && !this.mediaSourceConnected) {
-          try {
-            const source = this.ctx.createMediaElementSource(audio);
-            source.connect(this.musicGain);
-            this.mediaSourceConnected = true;
-          } catch {
-            // Fallback
-          }
-        }
-        this.bgAudio = audio;
-      } catch (e) {
-        console.warn('Failed to load user soundtrack audio:', e);
-      }
-    }
-
-    if (this.musicIntensity === 3) {
-      if (this.bossAudio && !this.muted) {
-        this.bossAudio.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.85));
-        void this.bossAudio.play().catch(() => {});
-      }
-    } else {
-      if (this.bgAudio && !this.muted) {
-        this.bgAudio.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.75));
-        void this.bgAudio.play().catch(() => {});
-      }
-    }
-
-    if (this.musicTimer !== null) return;
-
-    this.stepIndex = 0;
-    this.musicTimer = window.setInterval(() => {
-      if (!this.ctx || !this.musicGain || this.muted || this.ctx.state !== 'running') return;
-      const now = this.ctx.currentTime;
-      const step = this.stepIndex % 32;
-      const beat = step % 8;
-
-      if (this.musicIntensity >= 2 && (beat === 0 || beat === 4 || beat === 6)) {
-        this.playHandDrum(now, this.musicIntensity === 3 ? 0.07 : 0.035, this.musicGain);
-      }
-
-      this.stepIndex += 1;
-    }, 240);
-  }
-
-  stopMusic(): void {
+  pauseMusic(): void {
     if (this.bgAudio) {
       try { this.bgAudio.pause(); } catch {}
     }
     if (this.bossAudio) {
       try { this.bossAudio.pause(); } catch {}
     }
-    if (this.musicTimer !== null) {
-      window.clearInterval(this.musicTimer);
-      this.musicTimer = null;
+    if (this.victoryAudio) {
+      try { this.victoryAudio.pause(); } catch {}
+    }
+  }
+
+  startMusic(): void {
+    this.musicStopped = false;
+    this.unlock();
+    const bg = this.ensureBgAudio();
+    this.ensureVictoryAudio();
+
+    if (this.victoryFanfareActive) {
+      if (this.victoryAudio && !this.muted) {
+        this.victoryAudio.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.85));
+        void this.victoryAudio.play().catch(() => {});
+      }
+      return;
+    }
+
+    if (this.musicIntensity === 3) {
+      const boss = this.ensureBossAudio();
+      if (boss && !this.muted) {
+        boss.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.85));
+        void boss.play().catch(() => {});
+      }
+    } else if (bg && !this.muted) {
+      bg.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.78));
+      void bg.play().catch(() => {});
+    }
+  }
+
+  stopMusic(): void {
+    this.musicStopped = true;
+    this.clearVictoryTimer();
+    if (this.bgAudio) {
+      try { this.bgAudio.pause(); } catch {}
+    }
+    if (this.bossAudio) {
+      try { this.bossAudio.pause(); } catch {}
     }
   }
 
@@ -275,30 +419,6 @@ class CandyAudioEngine {
     };
     osc.start(now);
     osc.stop(now + dur + 0.02);
-  }
-
-  private playHandDrum(startTime: number, vol: number, dest: AudioNode): void {
-    if (!this.ctx || this.ctx.state !== 'running') return;
-    const now = Number.isFinite(startTime) ? Math.max(this.ctx.currentTime, startTime) : this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(110, now);
-    osc.frequency.exponentialRampToValueAtTime(45, now + 0.09);
-    gain.gain.setValueAtTime(vol * 1.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.onended = () => {
-      try {
-        osc.disconnect();
-        gain.disconnect();
-      } catch {
-        // Ignore
-      }
-    };
-    osc.start(now);
-    osc.stop(now + 0.13);
   }
 
   private playNoiseTick(startTime: number, vol: number, dest: AudioNode, isSfx = true): void {
@@ -411,16 +531,44 @@ class CandyAudioEngine {
   }
 
   playBossDeath(): void {
-    if (!this.ctx || !this.sfxGain || this.muted ||this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime;
-    this.duckMusic(0.9);
-    this.playTone(180, 0.6, 'triangle', 0.32, this.sfxGain, now, 45);
-    [523, 659, 784, 1046, 1318].forEach((f, idx) => {
-      if (this.sfxGain) {
-        this.playTone(f, 0.28, 'sine', 0.22, this.sfxGain, now + 0.12 + idx * 0.07);
+    // Always stop and rewind boss & BGM immediately so the Victory track plays cleanly from 0
+    this.clearVictoryTimer();
+    this.musicIntensity = 1;
+    this.musicStopped = false;
+    if (this.bossAudio) {
+      try { this.bossAudio.pause(); } catch {}
+      this.resetElementTime(this.bossAudio);
+    }
+    if (this.bgAudio) {
+      try { this.bgAudio.pause(); } catch {}
+      this.resetElementTime(this.bgAudio);
+    }
+
+    this.emitCaption('Chefão derrotado! Doce vitória!', 'heavy');
+
+    if (this.muted) return;
+
+    // Punchy boss defeat impact boom under the opening chord
+    if (this.ctx && this.sfxGain && this.ctx.state === 'running') {
+      this.playTone(180, 0.45, 'triangle', 0.28, this.sfxGain, this.ctx.currentTime, 42, false);
+    }
+
+    const victory = this.ensureVictoryAudio();
+    if (!victory) return;
+
+    this.victoryFanfareActive = true;
+    this.resetElementTime(victory);
+    victory.muted = this.muted;
+    victory.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.85));
+
+    void victory.play().catch(() => {
+      // Fallback: if playback is blocked or fails, schedule clean BGM restart from 0
+      if (this.victoryFanfareActive && typeof window !== 'undefined') {
+        this.victoryResumeTimer = window.setTimeout(() => {
+          this.finishVictoryAndRestartBgm();
+        }, VICTORY_FANFARE_DURATION_MS);
       }
     });
-    this.emitCaption('Chefão derrotado! Doce vitória!', 'heavy');
   }
 
   playUnlock(): void {

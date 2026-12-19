@@ -10,7 +10,6 @@ import {
   Volume2,
   VolumeX,
   X,
-  Zap,
 } from 'lucide-react';
 import { BALANCE } from '../game/balance';
 import { CANDIES, HERO_FIRE_MODES } from '../game/catalog';
@@ -631,33 +630,6 @@ export const GameBottomDock: React.FC<
               />
             )}
           </div>
-
-          <div
-            title="Reserva de doces na mochila da Heroína"
-            className="flex items-center gap-1 font-display font-bold tabular-nums bg-[#240c09]/90 border border-[#85462f] h-7 sm:h-8 px-2 rounded-lg shrink-0"
-          >
-            <Zap className="w-3.5 h-3.5 text-[#ffd63b] shrink-0" aria-hidden="true" />
-            <span data-testid="hud-hero-reserve" className="text-[#ffd63b] font-candy-num text-[12px] sm:text-[13px]">
-              {hud.heroReserveCount}/{hud.heroReserveMax}
-            </span>
-            {isHeroManual && hud.heroReserveCount > 0 && (
-              <span className="hidden sm:inline font-display text-[9.5px] font-extrabold text-[#ffd63b]">
-                +12%
-              </span>
-            )}
-          </div>
-
-          {hud.ultimateReady && (
-            <div
-              data-testid="hud-ultimate-cue"
-              title="Chuva de Estrelas pronta! Toque com 2 dedos, toque na Estrela do Castelo ou aperte [Q]"
-              className="flex items-center gap-1 h-7 sm:h-8 px-2 rounded-lg bg-[#ffd63b]/20 text-[#ffd63b] border border-[#ffd63b]/70 font-candy text-[10.5px] sm:text-xs tracking-wide whitespace-nowrap shrink-0 animate-pulse"
-            >
-              <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span className="sm:hidden">2 Dedos</span>
-              <span className="hidden sm:inline">Estrela [Q]</span>
-            </div>
-          )}
         </div>
       </div>
     </footer>

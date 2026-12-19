@@ -77,6 +77,7 @@ import {
   classifyTwoFingerMove,
   classifyTwoFingerRelease,
   closestPointOnSegment,
+  addUltimateTemperature,
   computeBossCeasefireCooldowns,
   computeBossVolleyLanes,
   computeBridgePurityPct,
@@ -95,6 +96,7 @@ import {
   computeStageEnemyScaling,
   computeStorageCapacities,
   computeStrawDeliveryBonus,
+  computeWaveClearTempGain,
   CORRIDOR_BOUNDS,
   cycleHeroControlMode,
   doesProjectileHitEnemy,
@@ -127,6 +129,11 @@ import {
   shouldTriggerMidBridgeLaneHop,
   stepFireModeBonusTimer,
   stepHeroLane,
+  ULTIMATE_TEMP_BOSS_SHELL_BREAK,
+  ULTIMATE_TEMP_ELITE_SHELL_BREAK,
+  ULTIMATE_TEMP_LOCK_BREAK,
+  ULTIMATE_TEMP_MAX,
+  ULTIMATE_TEMP_PASSIVE_PER_SEC,
   updateLaneTaintFront,
   type ChamberCorridor,
   type ChamberLabyrinthPlan,
@@ -307,6 +314,8 @@ export class SweetCannonEngine {
   private usedManualCannonInRun = false;
   private heroHitsTakenInRun = 0;
   private ultimateUsed = false;
+  private ultimateTemp = 0;
+  private waveTookDamage = false;
   private lastFunnelLabel: string | null = null;
   private lastFunnelTimestamp = -10;
   // Stage objective & Castle Defense state
@@ -923,9 +932,15 @@ export class SweetCannonEngine {
     if (state === 'title') {
       audioEngine.setMusicIntensity(1);
     } else if (state === 'playing') {
-      audioEngine.setMusicIntensity(this.bossSpawned ? 3 : 2);
+      const resumingFromPause = prev === 'paused';
+      audioEngine.setMusicIntensity(this.bossSpawned ? 3 : 2, {
+        restart: !resumingFromPause && this.bossSpawned,
+      });
       audioEngine.startMusic();
-    } else if (state === 'paused' || state === 'gameover') {
+    } else if (state === 'paused') {
+      this.clearHeldInputs();
+      audioEngine.pauseMusic();
+    } else if (state === 'gameover') {
       this.clearHeldInputs();
       audioEngine.setMusicIntensity(1);
     }
@@ -1106,6 +1121,8 @@ export class SweetCannonEngine {
     this.fireModeBonusesCollectedInRun = 0;
     this.usedManualCannonInRun = false;
     this.ultimateUsed = false;
+    this.ultimateTemp = 0;
+    this.waveTookDamage = false;
     this.lastFunnelLabel = null;
     this.lastFunnelTimestamp = -10;
     this.pendingVictory = null;
@@ -1255,9 +1272,31 @@ export class SweetCannonEngine {
   private isUltimateAvailable(): boolean {
     return (
       this.screenState === 'playing' &&
-      !this.ultimateUsed &&
-      this.save.unlockedCandies.includes('estrela_acucar')
+      this.save.unlockedCandies.includes('estrela_acucar') &&
+      this.ultimateTemp >= ULTIMATE_TEMP_MAX
     );
+  }
+
+  private chargeUltimateTemp(amount: number, label?: string, x?: number, y?: number): void {
+    if (this.screenState !== 'playing' || !this.save.unlockedCandies.includes('estrela_acucar')) return;
+    if (amount <= 0) return;
+    const prev = this.ultimateTemp;
+    const next = addUltimateTemperature(prev, amount);
+    this.ultimateTemp = next;
+
+    if (label && x !== undefined && y !== undefined) {
+      this.spawnFloatingText(x, y, label, '#ffd63b', 1.05);
+    }
+
+    if (prev < ULTIMATE_TEMP_MAX && next >= ULTIMATE_TEMP_MAX) {
+      audioEngine.playUnlock();
+      const castleX = Math.max(this.getBattleLeft() + 24, this.getHeroX() - 52);
+      this.spawnParticles(castleX, BALANCE.BATTLE_LANE_TOP + 24, '#ffd63b', 16, 150, 'star');
+      this.spawnFloatingText(castleX + 26, BALANCE.BATTLE_LANE_TOP + 20, 'TEMP. MÁXIMA! ★', '#ffd63b', 1.2);
+      if (!this.onboardingState.active && !this.save.seenTips?.ultimate_ready) {
+        this.triggerMechanicTip('ultimate_ready');
+      }
+    }
   }
 
   private cycleHeroControlModeByGesture(): void {
@@ -1310,6 +1349,7 @@ export class SweetCannonEngine {
     if (!this.isUltimateAvailable()) return;
 
     this.ultimateUsed = true;
+    this.ultimateTemp = 0;
     this.heroShotStyle = 'special';
     this.heroShotDuration = 0.36;
     this.heroShotTimer = 0.36;
@@ -2057,6 +2097,8 @@ export class SweetCannonEngine {
           this.spawnFloatingText(this.getHeroX(), this.heroY - 32, '+1 ♥', '#ff82b8', 1.1);
         }
       }
+
+      this.chargeUltimateTemp(ULTIMATE_TEMP_PASSIVE_PER_SEC * dt);
     }
 
     if (this.onboardingState.active) {
@@ -2810,6 +2852,7 @@ export class SweetCannonEngine {
       const cx = lk.x + lk.width / 2;
       this.spawnParticles(cx, lk.y + 12, '#ffd63b', 18, 220, 'star');
       this.spawnFloatingText(cx, lk.y - 10, 'ABERTO!', '#45d9b8', 1.3);
+      this.chargeUltimateTemp(ULTIMATE_TEMP_LOCK_BREAK, `+${ULTIMATE_TEMP_LOCK_BREAK}°`, cx, lk.y - 30);
       this.heroCallout =
         lk.side === 'left'
           ? 'Cofre liberado!'
@@ -3235,6 +3278,15 @@ export class SweetCannonEngine {
         this.setupChamberGatesAndBumpers();
         this.currentWaveMutator = pickWaveMutator(this.mode, this.world.id, this.waveIndex);
         const mutLabel = getWaveMutatorLabel(this.currentWaveMutator);
+        const clearTempGain = computeWaveClearTempGain(this.waveTookDamage);
+        const wasPerfectWave = !this.waveTookDamage;
+        this.waveTookDamage = false;
+        this.chargeUltimateTemp(
+          clearTempGain,
+          wasPerfectWave ? `ONDA PERFEITA! +${clearTempGain}°` : `+${clearTempGain}°`,
+          BALANCE.LOGICAL_WIDTH / 2,
+          158
+        );
         this.spawnFloatingText(BALANCE.LOGICAL_WIDTH / 2, 108, `Onda ${this.waveIndex}!`, '#ff5ca8', 1.25);
         if (mutLabel) {
           this.spawnFloatingText(BALANCE.LOGICAL_WIDTH / 2, 134, mutLabel, '#ffd63b', 1.0);
@@ -3375,7 +3427,7 @@ export class SweetCannonEngine {
     this.bossSpawned = true;
     this.bossPhaseTriggered = 1;
     this.clearHeroBarrageForBoss();
-    audioEngine.setMusicIntensity(3);
+    audioEngine.setMusicIntensity(3, { restart: true });
     const scaling = computeStageEnemyScaling(this.world.difficulty, this.stage.stageInWorld, this.mode);
     this.heroCallout = `${this.world.bossName}!`;
     this.heroCalloutTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
@@ -3603,6 +3655,10 @@ export class SweetCannonEngine {
       const shellAbsorb = Math.min(e.shellHp, Math.round(amount * 0.72));
       e.shellHp -= shellAbsorb;
       finalDmg = Math.max(1, Math.round(amount * 0.52));
+      if (e.shellHp <= 0) {
+        const tempGain = e.kind === 'boss' ? ULTIMATE_TEMP_BOSS_SHELL_BREAK : ULTIMATE_TEMP_ELITE_SHELL_BREAK;
+        this.chargeUltimateTemp(tempGain, e.kind === 'boss' ? `CASCA QUEBRADA! +${tempGain}°` : `+${tempGain}°`, e.x, e.y - 28);
+      }
     }
 
     e.hp -= finalDmg;
@@ -4168,6 +4224,7 @@ export class SweetCannonEngine {
   private damageHero(amount = 1): void {
     if (this.pendingVictory !== null) return;
     this.heroHitsTakenInRun += 1;
+    this.waveTookDamage = true;
     this.heroHp = Math.max(0, this.heroHp - amount);
     this.heroHurtDuration = 0.58;
     this.heroHurtTimer = this.heroHurtDuration;
@@ -4195,6 +4252,7 @@ export class SweetCannonEngine {
   private damageCastle(amount = 1): void {
     if (this.pendingVictory !== null) return;
     this.castleHp = Math.max(0, this.castleHp - amount);
+    this.waveTookDamage = true;
     this.combo = 0;
     this.heroCallout = 'Castelo atingido!';
     this.heroCalloutTimer = BALANCE.MESSAGE_AUTOHIDE_SEC;
@@ -4515,7 +4573,9 @@ export class SweetCannonEngine {
     const activeCandyId = this.getActiveCandyId();
     const secondaryCandyId = this.getSecondaryCandyId();
     const activeCandySlot = this.activeCandySlot;
-    const key = `${this.stage.id}_${laneCount}_${this.score}_${this.combo}_${this.heroHp}_${this.castleHp}_${this.castleRepairProgress}_${objInfo.label}_${this.waveIndex}_${boss ? boss.hp : 0}_${dangerWarning}_${labelActive}_${this.ultimateUsed}_${reserveCount}_${caps.heroMax}_${heroControlMode}_${heroLaneIndex}_${this.heroManualLane}_${returnTenths}_${activeFireMode}_${fireModeTenths}_${this.currentWaveMutator}_${enemiesPresent}_${autoFire}_${this.cannonAmmoReserve}_${caps.cannonMax}_${Math.round(this.cannonChargeProgress * 10)}_${activeCandyId}_${activeCandySlot}_${turboStrawCorridor}`;
+    const ultimateUnlocked = this.save.unlockedCandies.includes('estrela_acucar');
+    const ultimateTempNorm = Math.max(0, Math.min(1, this.ultimateTemp / ULTIMATE_TEMP_MAX));
+    const key = `${this.stage.id}_${laneCount}_${this.score}_${this.combo}_${this.heroHp}_${this.castleHp}_${this.castleRepairProgress}_${objInfo.label}_${this.waveIndex}_${boss ? boss.hp : 0}_${dangerWarning}_${labelActive}_${this.ultimateUsed}_${Math.round(this.ultimateTemp)}_${ultimateUnlocked}_${reserveCount}_${caps.heroMax}_${heroControlMode}_${heroLaneIndex}_${this.heroManualLane}_${returnTenths}_${activeFireMode}_${fireModeTenths}_${this.currentWaveMutator}_${enemiesPresent}_${autoFire}_${this.cannonAmmoReserve}_${caps.cannonMax}_${Math.round(this.cannonChargeProgress * 10)}_${activeCandyId}_${activeCandySlot}_${turboStrawCorridor}`;
     if (!force && key === this.lastHudKey) return;
 
     this.lastHudEmit = this.simTime;
@@ -4569,7 +4629,9 @@ export class SweetCannonEngine {
       castleRepairProgress: this.castleRepairProgress,
       castleRepairTarget: 6,
       turboStrawCorridor,
-      ultimateReady: this.save.unlockedCandies.includes('estrela_acucar') && !this.ultimateUsed,
+      ultimateUnlocked,
+      ultimateTempNorm,
+      ultimateReady: ultimateUnlocked && this.ultimateTemp >= ULTIMATE_TEMP_MAX,
       ultimateUsed: this.ultimateUsed,
       dangerWarning,
       lastFunnelLabel: labelActive,
@@ -4631,6 +4693,8 @@ export class SweetCannonEngine {
       castleHp: this.castleHp,
       castleMaxHp: this.castleMaxHp,
       ovenCharge: this.ovenCharge,
+      ultimateUnlocked: this.save.unlockedCandies.includes('estrela_acucar'),
+      ultimateTempNorm: Math.max(0, Math.min(1, this.ultimateTemp / ULTIMATE_TEMP_MAX)),
       ultimateReady: this.isUltimateAvailable(),
       portalHitFlash: this.portalHitFlash,
       portalHp: this.portalHp,

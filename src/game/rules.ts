@@ -1909,6 +1909,44 @@ export function shouldHeroAutoFire(mode: HeroControlMode): boolean {
   return mode !== 'manual';
 }
 
+export const ULTIMATE_TEMP_MAX = 100;
+export const ULTIMATE_TEMP_PASSIVE_PER_SEC = 1.2;
+export const ULTIMATE_TEMP_WAVE_CLEAR = 18;
+export const ULTIMATE_TEMP_PERFECT_WAVE_BONUS = 14;
+export const ULTIMATE_TEMP_LOCK_BREAK = 12;
+export const ULTIMATE_TEMP_BOSS_SHELL_BREAK = 20;
+export const ULTIMATE_TEMP_ELITE_SHELL_BREAK = 6;
+
+export function addUltimateTemperature(current: number, delta: number): number {
+  if (!Number.isFinite(delta) || delta <= 0) return Math.max(0, Math.min(ULTIMATE_TEMP_MAX, current));
+  return Math.max(0, Math.min(ULTIMATE_TEMP_MAX, current + delta));
+}
+
+export function computeWaveClearTempGain(tookDamageInWave: boolean): number {
+  return ULTIMATE_TEMP_WAVE_CLEAR + (tookDamageInWave ? 0 : ULTIMATE_TEMP_PERFECT_WAVE_BONUS);
+}
+
+export function getUltimateThermometerRect(
+  heroX: number,
+  battleLeft: number
+): { x: number; topY: number; bottomY: number; width: number; bulbCy: number; bulbRadius: number } {
+  const railX = heroX - 24;
+  const castleFrontX = railX - 6;
+  const keepLeft = Math.max(battleLeft + 2, castleFrontX - 44);
+  const keepW = Math.max(30, castleFrontX - keepLeft);
+  const x = Math.round(keepLeft + keepW * 0.5);
+  const topY = BALANCE.BATTLE_LANE_TOP + 46;
+  const bulbCy = BALANCE.BATTLE_LANE_BOTTOM - 52;
+  return {
+    x,
+    topY,
+    bottomY: bulbCy - 10,
+    width: 10,
+    bulbCy,
+    bulbRadius: 10.5,
+  };
+}
+
 export function getUltimateCrestPos(heroX: number, battleLeft: number): { x: number; y: number } {
   const railX = heroX - 24;
   const castleFrontX = railX - 6;
@@ -1927,7 +1965,15 @@ export function isUltimateCrestTap(
   battleLeft: number
 ): boolean {
   const crest = getUltimateCrestPos(heroX, battleLeft);
-  return Math.hypot(logicalX - crest.x, logicalY - crest.y) <= 30;
+  if (Math.hypot(logicalX - crest.x, logicalY - crest.y) <= 30) {
+    return true;
+  }
+  const thermo = getUltimateThermometerRect(heroX, battleLeft);
+  return (
+    Math.abs(logicalX - thermo.x) <= 24 &&
+    logicalY >= thermo.topY - 12 &&
+    logicalY <= thermo.bulbCy + thermo.bulbRadius + 8
+  );
 }
 
 export function isHeroDirectTap(
