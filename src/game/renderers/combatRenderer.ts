@@ -4,12 +4,16 @@ import { drawCanvasWarningIcon } from '../canvasIcons';
 import { CANDIES, ENEMIES, HERO_FIRE_MODES } from '../catalog';
 import { computeEnemyMotionTransform, selectEnemySpriteSpec } from '../enemySprites';
 import {
+  BATTLE_ISO,
+  battleToScreen,
   computeBossVolleyLanes,
+  computeDamageNumberStyle,
+  computeFloatingTextRenderState,
   getActiveLaneYs,
-  getBridgeLaneLayouts,
+  getIsoLaneTerraceMetrics,
   nearestLaneIndex,
 } from '../rules';
-import { BOSS_PALETTES, BRIDGE_LANE_THEMES, PALETTE } from '../theme';
+import { BOSS_PALETTES, PALETTE } from '../theme';
 import type { CombatRenderView } from './renderTypes';
 
 export function renderAmmoFeeds(ctx: CanvasRenderingContext2D, view: CombatRenderView): void {
@@ -59,8 +63,9 @@ export function renderProjectiles(ctx: CanvasRenderingContext2D, view: CombatRen
     const w = baseSize * p.squashX;
     const h = baseSize * p.squashY;
 
+    const pt = p.y < BALANCE.BATTLE_LANE_BOTTOM + 24 ? battleToScreen(p.x, p.y) : { x: p.x, y: p.y };
     ctx.save();
-    ctx.translate(p.x, p.y);
+    ctx.translate(pt.x, pt.y);
     if (spec.spinMode === 'spin') {
       ctx.rotate(p.age * 7.5);
     } else if (spec.spinMode === 'align_velocity') {
@@ -84,11 +89,12 @@ export function renderProjectiles(ctx: CanvasRenderingContext2D, view: CombatRen
 export function renderPuddles(ctx: CanvasRenderingContext2D, view: CombatRenderView): void {
   for (const pd of view.puddles) {
     if (!pd.active) continue;
+    const pt = battleToScreen(pd.x, pd.y);
     ctx.save();
     ctx.globalAlpha = Math.min(0.65, pd.life * 0.45);
     ctx.fillStyle = pd.color;
     ctx.beginPath();
-    ctx.ellipse(pd.x, pd.y, pd.radius, pd.radius * 0.36, 0, 0, Math.PI * 2);
+    ctx.ellipse(pt.x, pt.y, pd.radius, pd.radius * 0.34, BATTLE_ISO.slope, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -96,21 +102,25 @@ export function renderPuddles(ctx: CanvasRenderingContext2D, view: CombatRenderV
 
 export function renderEnemies(ctx: CanvasRenderingContext2D, view: CombatRenderView): void {
   const cb = view.colorblindMode;
-  for (const e of view.enemies) {
-    if (!e.active) continue;
+  const sortedEnemies = view.enemies
+    .filter((e) => e.active)
+    .sort((a, b) => a.y - b.y);
+  for (const e of sortedEnemies) {
     const def = ENEMIES[e.kind];
     const hpRatio = Math.max(0, e.hp / e.maxHp);
     const r = e.radius;
     const flash = e.hitFlash > 0;
+    const ePt = battleToScreen(e.x, e.y);
 
     if (e.kind === 'jilo' && e.telegraphTimer > 0) {
+      const hPt = battleToScreen(view.heroX + 16, view.heroY);
       ctx.save();
       ctx.strokeStyle = 'rgba(244, 63, 94, 0.72)';
       ctx.lineWidth = 2.6;
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      ctx.moveTo(e.x - r - 4, e.y);
-      ctx.lineTo(view.heroX + 16, view.heroY);
+      ctx.moveTo(ePt.x - r - 4, ePt.y);
+      ctx.lineTo(hPt.x, hPt.y);
       ctx.stroke();
       ctx.restore();
     }
@@ -119,7 +129,6 @@ export function renderEnemies(ctx: CanvasRenderingContext2D, view: CombatRenderV
       const laneYs = getActiveLaneYs(laneCount);
       const heroLane = view.heroManualLane ?? nearestLaneIndex(view.heroY, laneYs);
       const targetLanes = computeBossVolleyLanes(heroLane, laneCount);
-      const warnX = view.heroX + 52;
       ctx.save();
       ctx.fillStyle = 'rgba(244, 63, 94, 0.85)';
       ctx.strokeStyle = '#ffffff';
@@ -129,12 +138,13 @@ export function renderEnemies(ctx: CanvasRenderingContext2D, view: CombatRenderV
       ctx.textBaseline = 'middle';
       for (const li of targetLanes) {
         const ly = laneYs[li] ?? laneYs[0] ?? BALANCE.HERO_Y;
+        const wPt = battleToScreen(view.heroX + 52, ly);
         ctx.beginPath();
-        ctx.arc(warnX, ly, 11, 0, Math.PI * 2);
+        ctx.arc(wPt.x, wPt.y, 11, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#ffffff';
-        ctx.fillText('!', warnX, ly + 0.5);
+        ctx.fillText('!', wPt.x, wPt.y + 0.5);
         ctx.fillStyle = 'rgba(244, 63, 94, 0.85)';
       }
       ctx.restore();
@@ -173,7 +183,7 @@ export function renderEnemies(ctx: CanvasRenderingContext2D, view: CombatRenderV
       recoilTimer: e.recoilTimer,
     });
 
-    ctx.translate(e.x + motion.offsetX, e.y + motion.offsetY);
+    ctx.translate(ePt.x + motion.offsetX, ePt.y + motion.offsetY);
 
     if (!e.dying) {
       const shadowBaseY =
@@ -895,8 +905,9 @@ export function renderFireModePickups(ctx: CanvasRenderingContext2D, view: Comba
     const bobY = Math.sin(pk.bobPhase) * 4;
     const blinkAlpha = pk.life < 2.5 ? 0.55 + 0.45 * Math.abs(Math.sin(view.simTime * 11)) : 1;
 
+    const pkPt = battleToScreen(pk.x, pk.y);
     ctx.save();
-    ctx.translate(pk.x, pk.y + bobY);
+    ctx.translate(pkPt.x, pkPt.y + bobY);
     ctx.globalAlpha = blinkAlpha;
 
     ctx.fillStyle = modeDef.accentColor;
@@ -941,50 +952,71 @@ export function renderLaneHazards(ctx: CanvasRenderingContext2D, view: CombatRen
   const heroX = view.heroX;
   const spawnX = view.enemySpawnX;
   const roadW = Math.max(80, spawnX - heroX - 18);
-  const { lanes: laneLayouts } = getBridgeLaneLayouts(view.laneCount ?? 3);
+  const laneCount = view.laneCount ?? 3;
+  const activeLaneYs = getActiveLaneYs(laneCount);
+  const metrics = getIsoLaneTerraceMetrics(laneCount);
+  const deckHalfLogicY = metrics.deckHalfH / BATTLE_ISO.yScale;
+
+  const traceIsoZone = (x0: number, x1: number, yBack: number, yFront: number) => {
+    const p0 = battleToScreen(x0, yBack);
+    const p1 = battleToScreen(x1, yBack);
+    const p2 = battleToScreen(x1, yFront);
+    const p3 = battleToScreen(x0, yFront);
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
+    ctx.closePath();
+  };
 
   if (view.waveMutator && view.waveMutator !== 'normal') {
     const t = view.reduceMotion ? 0 : view.simTime;
     ctx.save();
-    for (let li = 0; li < laneLayouts.length; li++) {
-      const b = laneLayouts[li];
+    for (let li = 0; li < activeLaneYs.length; li++) {
+      const ly = activeLaneYs[li];
+      const yBack = ly - deckHalfLogicY + 4;
+      const yFront = ly + deckHalfLogicY - 4;
       if (view.waveMutator === 'acid_rain') {
         ctx.strokeStyle = 'rgba(163, 230, 53, 0.28)';
         ctx.lineWidth = 1.8;
         for (let i = 0; i < 6; i++) {
           const rx = heroX + 24 + (((i * 88 + t * 54 + li * 41) % roadW) + roadW) % roadW;
-          const ry = b.top + 16 + (((i * 29 + t * 80) % (b.h - 32)) + (b.h - 32)) % (b.h - 32);
+          const ry = yBack + 8 + (((i * 29 + t * 80) % Math.max(20, yFront - yBack - 16)) + Math.max(20, yFront - yBack - 16)) % Math.max(20, yFront - yBack - 16);
+          const rp = battleToScreen(rx, ry);
           ctx.beginPath();
-          ctx.moveTo(rx, ry);
-          ctx.lineTo(rx - 7, ry + 11);
+          ctx.moveTo(rp.x, rp.y);
+          ctx.lineTo(rp.x - 7, rp.y + 11);
           ctx.stroke();
         }
       } else if (view.waveMutator === 'turbo_march') {
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.26)';
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.28)';
         ctx.lineWidth = 2.2;
         for (let i = 0; i < 4; i++) {
           const cx = spawnX - 30 - (((i * 115 + t * 88 + li * 33) % roadW) + roadW) % roadW;
-          const cy = b.top + b.h * 0.5;
+          const cp = battleToScreen(cx, ly);
           ctx.beginPath();
-          ctx.moveTo(cx + 6, cy - 8);
-          ctx.lineTo(cx, cy);
-          ctx.lineTo(cx + 6, cy + 8);
+          ctx.moveTo(cp.x + 6, cp.y - 8);
+          ctx.lineTo(cp.x, cp.y);
+          ctx.lineTo(cp.x + 6, cp.y + 8);
           ctx.stroke();
         }
       } else if (view.waveMutator === 'bonus_shower') {
         ctx.fillStyle = 'rgba(255, 214, 59, 0.36)';
         for (let i = 0; i < 5; i++) {
           const sx = heroX + 32 + (((i * 96 + li * 47 + t * 24) % roadW) + roadW) % roadW;
-          const sy = b.top + 18 + ((i * 23 + li * 19) % Math.max(20, b.h - 36));
+          const sy = yBack + 8 + ((i * 23 + li * 19) % Math.max(16, yFront - yBack - 16));
+          const sp = battleToScreen(sx, sy);
           const rad = 2.2 + (view.reduceMotion ? 0.5 : Math.abs(Math.sin(t * 4 + i)) * 1.4);
           ctx.beginPath();
-          ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+          ctx.arc(sp.x, sp.y, rad, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (view.waveMutator === 'iron_rind') {
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
         ctx.lineWidth = 2;
-        ctx.strokeRect(heroX + 8, b.top + 5, roadW - 12, b.h - 10);
+        traceIsoZone(heroX + 8, heroX + roadW - 4, yBack, yFront);
+        ctx.stroke();
       }
     }
     ctx.restore();
@@ -992,46 +1024,56 @@ export function renderLaneHazards(ctx: CanvasRenderingContext2D, view: CombatRen
 
   for (const hz of view.laneHazards) {
     if (!hz.active) continue;
-    const b = laneLayouts[hz.laneIndex] ?? BRIDGE_LANE_THEMES[hz.laneIndex];
-    if (!b) continue;
+    const ly = activeLaneYs[hz.laneIndex];
+    if (typeof ly !== 'number') continue;
+    const x0 = heroX - 16;
+    const x1 = x0 + roadW * 0.45;
+    const yBack = ly - deckHalfLogicY + 4;
+    const yFront = ly + deckHalfLogicY - 4;
 
     ctx.save();
     if (hz.state === 'telegraph') {
       const pulse = 0.28 + 0.28 * Math.abs(Math.sin(view.simTime * 12));
       ctx.fillStyle = `rgba(244, 63, 94, ${pulse * 0.45})`;
-      ctx.fillRect(heroX - 16, b.top + 4, roadW * 0.45, b.h - 8);
+      traceIsoZone(x0, x1, yBack, yFront);
+      ctx.fill();
       ctx.strokeStyle = `rgba(244, 63, 94, ${0.65 + pulse * 0.35})`;
       ctx.lineWidth = 2.6;
       ctx.setLineDash([8, 6]);
-      ctx.strokeRect(heroX - 14, b.top + 6, roadW * 0.44, b.h - 12);
+      traceIsoZone(x0 + 2, x1 - 2, yBack + 2, yFront - 2);
+      ctx.stroke();
       ctx.setLineDash([]);
 
-      drawCanvasWarningIcon(ctx, heroX + 22, b.top + b.h / 2, 13, '#fbbf24', PALETTE.outlineInk);
+      const warnPt = battleToScreen(heroX + 26, ly);
+      drawCanvasWarningIcon(ctx, warnPt.x, warnPt.y, 13, '#fbbf24', PALETTE.outlineInk);
       ctx.font = '400 13px "Lilita One", "Baloo 2", sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
       ctx.strokeStyle = PALETTE.outlineInk;
       ctx.lineWidth = 3.2;
-      ctx.strokeText('SAIA DA FAIXA!', heroX + 34, b.top + b.h / 2);
+      ctx.strokeText('SAIA DA FAIXA!', warnPt.x + 14, warnPt.y);
       ctx.fillStyle = '#fef08a';
-      ctx.fillText('SAIA DA FAIXA!', heroX + 34, b.top + b.h / 2);
+      ctx.fillText('SAIA DA FAIXA!', warnPt.x + 14, warnPt.y);
     } else {
       ctx.fillStyle = 'rgba(132, 204, 22, 0.34)';
-      ctx.fillRect(heroX - 16, b.top + 4, roadW * 0.45, b.h - 8);
+      traceIsoZone(x0, x1, yBack, yFront);
+      ctx.fill();
       ctx.strokeStyle = '#bef264';
       ctx.lineWidth = 2.5;
-      ctx.strokeRect(heroX - 14, b.top + 6, roadW * 0.44, b.h - 12);
+      traceIsoZone(x0 + 2, x1 - 2, yBack + 2, yFront - 2);
+      ctx.stroke();
 
       ctx.fillStyle = '#65a30d';
       ctx.strokeStyle = '#1a2e05';
-      ctx.lineWidth = 1.5;
-      for (let sx = heroX + 18; sx < heroX + roadW * 0.4; sx += 34) {
-        const cy = b.top + b.h / 2 + Math.sin(view.simTime * 10 + sx) * 6;
+      ctx.lineWidth = 1.6;
+      for (let sx = heroX + 18; sx < heroX + roadW * 0.4; sx += 32) {
+        const sp = battleToScreen(sx, ly);
+        const bob = Math.sin(view.simTime * 10 + sx) * 4;
         ctx.beginPath();
-        ctx.moveTo(sx - 6, cy + 8);
-        ctx.lineTo(sx, cy - 10);
-        ctx.lineTo(sx + 6, cy + 8);
+        ctx.moveTo(sp.x - 6, sp.y + 8 + bob * 0.25);
+        ctx.lineTo(sp.x, sp.y - 14 + bob * 0.5);
+        ctx.lineTo(sp.x + 6, sp.y + 8 + bob * 0.25);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
@@ -1048,15 +1090,17 @@ export function renderVitamins(ctx: CanvasRenderingContext2D, view: CombatRender
     const speed = Math.hypot(v.vx, v.vy) || 1;
     const tailX = v.x - (v.vx / speed) * 18;
     const tailY = v.y - (v.vy / speed) * 18;
+    const vPt = battleToScreen(v.x, v.y);
+    const tailPt = battleToScreen(tailX, tailY);
     ctx.strokeStyle = v.reflected ? 'rgba(56, 189, 248, 0.72)' : 'rgba(244, 63, 94, 0.55)';
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(tailX, tailY);
-    ctx.lineTo(v.x, v.y);
+    ctx.moveTo(tailPt.x, tailPt.y);
+    ctx.lineTo(vPt.x, vPt.y);
     ctx.stroke();
 
-    ctx.translate(v.x, v.y);
+    ctx.translate(vPt.x, vPt.y);
     ctx.rotate(view.simTime * 7);
     ctx.fillStyle = v.reflected ? 'rgba(56, 189, 248, 0.45)' : 'rgba(244, 63, 94, 0.42)';
     ctx.beginPath();
@@ -1084,8 +1128,9 @@ export function renderParticles(ctx: CanvasRenderingContext2D, view: CombatRende
     if (!pt.active) continue;
     const lifeNorm = Math.max(0, pt.life / pt.maxLife);
     const r = pt.size * (0.35 + 0.65 * lifeNorm);
+    const ptPos = pt.y < BALANCE.BATTLE_LANE_BOTTOM + 24 ? battleToScreen(pt.x, pt.y) : { x: pt.x, y: pt.y };
     ctx.save();
-    ctx.translate(pt.x, pt.y);
+    ctx.translate(ptPos.x, ptPos.y);
     ctx.rotate(pt.rot);
     ctx.globalAlpha = Math.min(1, lifeNorm * 1.15);
     ctx.fillStyle = pt.color;
@@ -1112,22 +1157,113 @@ export function renderParticles(ctx: CanvasRenderingContext2D, view: CombatRende
   }
 }
 
+function drawSparkleStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#240d1e';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const ang = (i * Math.PI) / 4;
+    const rad = i % 2 === 0 ? r : r * 0.34;
+    const px = Math.cos(ang) * rad;
+    const py = Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function renderFloatingTexts(ctx: CanvasRenderingContext2D, view: CombatRenderView): void {
+  const active = view.floatingTexts.filter((ft) => ft.active);
+  if (active.length === 0) return;
+
+  // Sort so shell/normal stay behind extra, crit, crit_extra, and callouts
+  active.sort((a, b) => {
+    const orderA = a.kind === 'callout' ? 5 : computeDamageNumberStyle(a.kind).drawOrder;
+    const orderB = b.kind === 'callout' ? 5 : computeDamageNumberStyle(b.kind).drawOrder;
+    return orderA - orderB;
+  });
+
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  for (const ft of view.floatingTexts) {
-    if (!ft.active) continue;
-    const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.5);
-    const size = Math.round(14 * ft.scale);
+  ctx.miterLimit = 2;
+
+  for (const ft of active) {
+    const ageNorm = ft.maxLife > 0 ? Math.max(0, Math.min(1, 1 - ft.life / ft.maxLife)) : 1;
+    const { scaleMult, alpha } = computeFloatingTextRenderState(ft.kind, ageNorm);
+    if (alpha <= 0.01) continue;
+
+    const ftPos = ft.y < BALANCE.BATTLE_LANE_BOTTOM + 24 ? battleToScreen(ft.x, ft.y) : { x: ft.x, y: ft.y };
+    const isCallout = ft.kind === 'callout';
+    const size = Math.round((isCallout ? 14.5 : 16) * ft.scale);
+    const strokeW = Math.max(isCallout ? 2.8 : 3.4, size * (isCallout ? 0.22 : 0.24));
+
+    ctx.save();
     ctx.globalAlpha = alpha;
+    ctx.translate(ftPos.x, ftPos.y);
+    if (ft.rot !== 0) ctx.rotate(ft.rot);
+    ctx.scale(scaleMult, scaleMult);
     ctx.font = `400 ${size}px "Lilita One", "Baloo 2", sans-serif`;
+
+    // Crisp outer halo glow for bonus & critical hits
+    if (ft.kind === 'crit' || ft.kind === 'crit_extra' || ft.kind === 'extra') {
+      ctx.save();
+      ctx.strokeStyle =
+        ft.kind === 'crit_extra'
+          ? 'rgba(255, 79, 154, 0.52)'
+          : ft.kind === 'crit'
+            ? 'rgba(255, 214, 59, 0.52)'
+            : 'rgba(244, 114, 182, 0.42)';
+      ctx.lineWidth = strokeW + 3.4;
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.restore();
+    }
+
+    // Grounded espresso drop shadow for punchy contrast against bright pastel tiles
+    ctx.fillStyle = 'rgba(24, 7, 16, 0.58)';
+    ctx.fillText(ft.text, 1.5, 2.2);
+
+    // Primary thick dark ink outline
     ctx.strokeStyle = PALETTE.outlineInk;
-    ctx.lineWidth = Math.max(2.6, Math.round(size * 0.22));
-    ctx.strokeText(ft.text, ft.x, ft.y);
-    ctx.fillStyle = ft.color;
-    ctx.fillText(ft.text, ft.x, ft.y);
+    ctx.lineWidth = strokeW;
+    ctx.strokeText(ft.text, 0, 0);
+
+    // Subtle cream rim accent on crit_extra hits
+    if (ft.kind === 'crit_extra') {
+      ctx.strokeStyle = 'rgba(255, 248, 220, 0.85)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeText(ft.text, 0, 0);
+    }
+
+    // Rich vertical gradient fill
+    if (!isCallout && ft.secondaryColor && ft.secondaryColor !== ft.color) {
+      const grad = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
+      grad.addColorStop(0, ft.color);
+      grad.addColorStop(1, ft.secondaryColor);
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = ft.color;
+    }
+    ctx.fillText(ft.text, 0, 0);
+
+    // Tiny arcade sparkle on crit / crit_extra during impact burst
+    if ((ft.kind === 'crit' || ft.kind === 'crit_extra') && ageNorm < 0.58) {
+      const sp = 1 - ageNorm / 0.58;
+      const offsetX = size * (ft.text.length * 0.34 + 0.25);
+      drawSparkleStar(ctx, offsetX, -size * 0.38, 4.2 + sp * 3.0, '#fff7d6');
+      if (ft.kind === 'crit_extra') {
+        drawSparkleStar(ctx, -offsetX, size * 0.26, 3.2 + sp * 2.4, '#ff9ad5');
+      }
+    }
+
+    ctx.restore();
   }
   ctx.restore();
 }

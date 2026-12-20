@@ -2,7 +2,7 @@ import { BALANCE } from '../balance';
 import { drawCanvasBoltIcon, drawCanvasHourglassIcon } from '../canvasIcons';
 import { CANDIES, HERO_FIRE_MODES } from '../catalog';
 import { selectHeroSpriteFrame } from '../heroSprites';
-import { computeStorageCapacities } from '../rules';
+import { battleToScreen, computeStorageCapacities } from '../rules';
 import { CANNON_SKIN_PALETTES, CHAMBER_GEOMETRY, PALETTE } from '../theme';
 import type { CannonAndHeroRenderView } from './renderTypes';
 
@@ -26,8 +26,11 @@ export function renderChibiHero(
   const nozzleIdleSway = Math.sin(t * 3.1) * 1.4;
 
   const hurtOffsetX = isHurt ? -Math.sin(hurtNorm * Math.PI) * view.heroHurtKnockback : 0;
-  const x = view.heroX - view.heroRecoil * 4.5 + hurtOffsetX;
-  const y = view.heroY + bob + jumpAirOffsetY;
+  const heroPt = battleToScreen(view.heroX, view.heroY);
+  // Shift sprite origin upward so the hero's feet & ground shadow (local y = +26) sit dead-center on the lane.
+  const HERO_FOOT_OFFSET_Y = 26;
+  const x = heroPt.x - view.heroRecoil * 4.5 + hurtOffsetX;
+  const y = heroPt.y - HERO_FOOT_OFFSET_Y + bob + jumpAirOffsetY;
   const fatFactor = view.heroHp >= 3 ? 1.12 : view.heroHp === 2 ? 0.94 : view.heroHp === 1 ? 0.78 : 0.64;
 
   ctx.save();
@@ -336,7 +339,7 @@ export function renderChibiHero(
     const isManualWaiting = view.heroControlMode === 'manual';
     const modeDef = HERO_FIRE_MODES[view.activeFireMode] ?? HERO_FIRE_MODES.cadenciado;
     const countText = String(view.heroAmmoQueueLength);
-    const badgeX = view.heroX - 4;
+    const badgeX = heroPt.x - 4;
     const badgeY = Math.max(92, y - 48);
     ctx.save();
     ctx.font = '400 12.5px "Lilita One", "Baloo 2", sans-serif';
@@ -390,18 +393,18 @@ export function renderChibiHero(
     ctx.save();
     ctx.font = '800 10.5px "Nunito", "Baloo 2", sans-serif';
     const bw = Math.max(44, ctx.measureText(modeLabel).width + 12);
-    const by = y + 34;
+    const by = heroPt.y + 10;
     ctx.fillStyle = badgeColor;
     ctx.strokeStyle = PALETTE.outlineInk;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.roundRect(view.heroX - bw / 2, by - 8, bw, 16, 6);
+    ctx.roundRect(heroPt.x - bw / 2, by - 8, bw, 16, 6);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = textColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(modeLabel, view.heroX, by + 0.4);
+    ctx.fillText(modeLabel, heroPt.x, by + 0.4);
     ctx.restore();
   }
 }

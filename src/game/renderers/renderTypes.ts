@@ -144,10 +144,19 @@ export interface ParticleView {
   vRot: number;
 }
 
+export type FloatingTextKind = 'callout' | 'normal' | 'shell' | 'extra' | 'crit' | 'crit_extra';
+
 export interface FloatingTextView {
   active: boolean;
+  kind: FloatingTextKind;
   x: number;
   y: number;
+  vx: number;
+  vy: number;
+  gravity: number;
+  drag: number;
+  rot: number;
+  vRot: number;
   startX: number;
   startY: number;
   ctrlX: number;
@@ -158,6 +167,7 @@ export interface FloatingTextView {
   maxLife: number;
   text: string;
   color: string;
+  secondaryColor: string;
   scale: number;
 }
 
@@ -263,10 +273,11 @@ export interface SceneRenderView {
   heroX: number;
   enemySpawnX: number;
   dangerLineX: number;
-  laneTaintFrontX: readonly [number, number, number];
+  laneTaintFrontX: readonly number[];
   heroManualLane: number | null;
   heroTargetY: number;
   heroManualReturnTimer: number;
+  heroManualReturnMaxSec: number;
   castleHp: number;
   castleMaxHp: number;
   ovenCharge: number;
@@ -356,7 +367,7 @@ export interface CannonAndHeroRenderView {
 export interface CombatRenderView {
   simTime: number;
   worldId: number;
-  laneCount: 1 | 2 | 3;
+  laneCount: 1 | 2 | 3 | 4 | 5;
   heroX: number;
   heroY: number;
   heroManualLane: number | null;
@@ -386,7 +397,7 @@ export interface OnboardingGuideRenderView {
   heroX: number;
   heroY: number;
   cannonX: number;
-  laneCount: 1 | 2 | 3;
+  laneCount: 1 | 2 | 3 | 4 | 5;
   heroControlMode: HeroControlMode;
   ultimateReady: boolean;
   strawMouthX: number;

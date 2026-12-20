@@ -495,7 +495,7 @@ export const GameBottomDock: React.FC<
 
   return (
     <footer
-      className={`relative z-20 w-full shrink-0 bg-gradient-to-t from-[#361611] to-[#4f241b] border-t-3 border-[#85462f] shadow-[0_-3px_0_rgba(24,7,6,0.45)] px-2 py-1 pb-[max(4px,env(safe-area-inset-bottom))] sm:px-4 sm:py-1.5 text-white transition-opacity duration-300 ${
+      className={`relative z-20 w-full shrink-0 bg-gradient-to-t from-[#361611] to-[#4f241b] border-t-3 border-[#85462f] shadow-[0_-3px_0_rgba(24,7,6,0.45)] px-2 pt-1 sm:px-4 sm:pt-1.5 platform-safe-bottom text-white transition-opacity duration-300 ${
         idleFade ? 'opacity-90' : 'opacity-100'
       }`}
     >

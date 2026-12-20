@@ -3,13 +3,18 @@ import assert from 'node:assert/strict';
 import {
   addUltimateTemperature,
   advanceCannonManualCharge,
+  BATTLE_ISO,
+  battleToScreen,
   buildEnemyFormation,
+  canThreatHitHero,
   circlesCollide,
   circleIntersectsRect,
+  classifyDamageNumberKind,
   classifyTwoFingerMove,
   classifyTwoFingerRelease,
   closestPointOnSegment,
   computeActiveFunnelCount,
+  computeAssistedReturnDelaySec,
   computeBossCeasefireCooldowns,
   computeBossVolleyLanes,
   computeBridgePurityPct,
@@ -18,10 +23,16 @@ import {
   computeCappedCloneBatch,
   computeComboMultiplier,
   computeCorridorAdvantages,
+  computeDamageNumberStyle,
+  computeDamageNumberVelocity,
   computeEffectiveLongArcMult,
+  computeFloatingTextRenderState,
   computeFunnelOutcome,
   computeFunnelX,
   computeHeroFireSalvo,
+  computeLaneHazardTimings,
+  computeLaneJumpDurationSec,
+  computeLaneJumpThreshold,
   computeLockMaxHp,
   computeMaxSimultaneousLaneHazards,
   computeOvenChargeGain,
@@ -49,11 +60,14 @@ import {
   getBridgeLaneLayouts,
   getDefaultLaneIndex,
   getEnemyHitboxRect,
+  getIsoLaneTerraceMetrics,
+  getLaneSpacing,
   getNextStage,
   getStageById,
   getStageLaneCount,
   getUltimateCrestPos,
   getUltimateThermometerRect,
+  isHeroAirborne,
   isHeroDirectTap,
   isUltimateCrestTap,
   nearestLaneIndex,
@@ -62,6 +76,7 @@ import {
   pickStageEnemyKind,
   reflectVelocityOverNormal,
   resolveHeroTrackingState,
+  screenToBattle,
   shouldHeroAutoFire,
   shouldTriggerMidBridgeLaneHop,
   stepHeroLane,
@@ -1188,7 +1203,7 @@ test('shouldTriggerMidBridgeLaneHop and pickHopTargetLane enforce world threshol
 });
 
 test('dynamic lane progression scales monotonically across stages and drives geometry, formations, purity, and controls', () => {
-  // Verify monotonic 1 -> 2 -> 3 lane progression across all 18 STAGES (1 / 5 / 12 split)
+  // Verify monotonic 1 -> 2 -> 3 -> 4 -> 5 lane progression across all 18 STAGES
   assert.equal(getStageLaneCount(getStageById('1-1')), 1);
   assert.equal(getStageLaneCount(getStageById('1-2')), 2);
   assert.equal(getStageLaneCount(getStageById('1-3')), 2);
@@ -1196,7 +1211,9 @@ test('dynamic lane progression scales monotonically across stages and drives geo
   assert.equal(getStageLaneCount(getStageById('2-2')), 2);
   assert.equal(getStageLaneCount(getStageById('2-3')), 2);
   assert.equal(getStageLaneCount(getStageById('3-1')), 3);
-  assert.equal(getStageLaneCount(getStageById('6-3')), 3);
+  assert.equal(getStageLaneCount(getStageById('4-1')), 4);
+  assert.equal(getStageLaneCount(getStageById('5-1')), 5);
+  assert.equal(getStageLaneCount(getStageById('6-3')), 5);
 
   let prevLanes = 0;
   for (const st of STAGES) {
@@ -1418,5 +1435,200 @@ test('resolveMusicTransition always restarts boss and ambient tracks on transiti
   assert.equal(TRACK_URLS.victory, '/assets/aistudio/Victory_Loop_79536afe.m4a');
 });
 
+test('assisted return delay exceeds thorn lifetime on standard difficulties and inverts on harder modes', () => {
+  const sweetHazard = computeLaneHazardTimings('sweet');
+  const sweetDelay = computeAssistedReturnDelaySec('sweet');
+  assert.ok(sweetDelay > sweetHazard.totalSec, `sweet delay (${sweetDelay}s) must exceed hazard (${sweetHazard.totalSec}s)`);
 
+  const bitterHazard = computeLaneHazardTimings('bitter');
+  const bitterDelay = computeAssistedReturnDelaySec('bitter');
+  assert.ok(bitterDelay > bitterHazard.totalSec, `bitter delay (${bitterDelay}s) must exceed hazard (${bitterHazard.totalSec}s)`);
 
+  const acidicHazard = computeLaneHazardTimings('acidic');
+  const acidicDelay = computeAssistedReturnDelaySec('acidic');
+  assert.ok(acidicDelay < acidicHazard.totalSec, `acidic delay (${acidicDelay}s) should tighten below hazard (${acidicHazard.totalSec}s)`);
+
+  const nightmareHazard = computeLaneHazardTimings('nightmare');
+  const nightmareDelay = computeAssistedReturnDelaySec('nightmare');
+  assert.ok(nightmareDelay < nightmareHazard.totalSec, `nightmare delay (${nightmareDelay}s) should invert below hazard (${nightmareHazard.totalSec}s)`);
+  assert.ok(nightmareDelay < acidicDelay);
+
+  // resolveHeroTrackingState resets timer using the caller-provided per-difficulty delay
+  const held = resolveHeroTrackingState({
+    mode: 'assisted',
+    heroY: 148,
+    currentManualLane: 0,
+    returnTimerSec: 0.4,
+    holdingLaneInput: true,
+    dt: 0.1,
+    returnDelaySec: bitterDelay,
+  });
+  assert.equal(held.returnTimerSec, bitterDelay);
+  assert.equal(held.trackAutoTarget, false);
+});
+
+test('lane-swap jump timing and hit isolation scale cleanly across arbitrary N lanes', () => {
+  const lanes3 = [148, 266, 384];
+  const lanes5 = [120, 195, 270, 345, 420];
+
+  assert.equal(getLaneSpacing(lanes3), 118);
+  assert.equal(getLaneSpacing(lanes5), 75);
+
+  // Threshold scales with lane spacing so switching any adjacent lane triggers a jump
+  assert.ok(computeLaneJumpThreshold(lanes3) < getLaneSpacing(lanes3));
+  assert.ok(computeLaneJumpThreshold(lanes5) < getLaneSpacing(lanes5));
+
+  // Multi-lane jump takes longer than single-lane hop on both 3-lane and 5-lane layouts
+  const hop1Of3 = computeLaneJumpDurationSec(118, lanes3);
+  const hop2Of3 = computeLaneJumpDurationSec(236, lanes3);
+  assert.ok(hop2Of3 > hop1Of3);
+
+  const hop1Of5 = computeLaneJumpDurationSec(75, lanes5);
+  const hop4Of5 = computeLaneJumpDurationSec(300, lanes5);
+  assert.ok(hop4Of5 > hop1Of5);
+  assert.ok(hop4Of5 <= 1.05);
+
+  // Airborne hero is immune to thorns, soldiers, and projectiles on intermediate lanes (e.g. jumping 1 -> 3 or 1 -> 5)
+  assert.equal(isHeroAirborne(0.3, 0.4), true);
+  assert.equal(isHeroAirborne(0.05, 0.95), false);
+  assert.equal(isHeroAirborne(0, 0), false);
+
+  for (let lane = 0; lane < lanes5.length; lane++) {
+    assert.equal(
+      canThreatHitHero({ heroAirborne: true, heroLaneIndex: 2, threatLaneIndex: lane }),
+      false
+    );
+  }
+
+  // Grounded hero can only be hit by threats on their exact lane
+  assert.equal(
+    canThreatHitHero({ heroAirborne: false, heroLaneIndex: 0, threatLaneIndex: 1 }),
+    false
+  );
+  assert.equal(
+    canThreatHitHero({ heroAirborne: false, heroLaneIndex: 0, threatLaneIndex: 2 }),
+    false
+  );
+  assert.equal(
+    canThreatHitHero({ heroAirborne: false, heroLaneIndex: 2, threatLaneIndex: 2 }),
+    true
+  );
+  // Active hurt timer still grants i-frames against grounded hazards
+  assert.equal(
+    canThreatHitHero({ heroAirborne: false, heroLaneIndex: 2, threatLaneIndex: 2, heroHurtTimerSec: 0.2 }),
+    false
+  );
+});
+
+test('2.5D isometric battle-bridge projection is invertible, slopes upward right, and tiles terraces without overlap', () => {
+  // Upward diagonal slope from left castle to right portal
+  const leftPt = battleToScreen(74, 266);
+  const rightPt = battleToScreen(576, 266);
+  assert.ok(rightPt.y < leftPt.y, 'road should climb upward from left castle to right portal');
+  assert.ok(leftPt.y - rightPt.y >= 70, 'road rise should be unmistakably angled');
+
+  // Isometric wall skew pushes back lanes left and front lanes right
+  const backPt = battleToScreen(74, 148);
+  const frontPt = battleToScreen(74, 384);
+  assert.ok(backPt.x < leftPt.x && leftPt.x < frontPt.x);
+
+  // Exact round-trip invertibility across the whole playable bridge
+  for (const bx of [60, 180, 310, 440, 576]) {
+    for (const by of [100, 148, 266, 384, 430]) {
+      const sp = battleToScreen(bx, by);
+      const back = screenToBattle(sp.x, sp.y);
+      assert.ok(Math.abs(back.x - bx) < 1e-6, `round-trip x failed for (${bx}, ${by})`);
+      assert.ok(Math.abs(back.y - by) < 1e-6, `round-trip y failed for (${bx}, ${by})`);
+    }
+  }
+
+  // Non-overlapping deck + 3D cliff terrace metrics for 2, 3, and 5 lanes
+  for (const n of [2, 3, 5]) {
+    const m = getIsoLaneTerraceMetrics(n);
+    assert.ok(m.deckHalfH > 0 && m.cliffH > 0);
+    assert.ok(Math.abs(m.deckHalfH * 2 + m.cliffH - m.pitch) < 1e-6);
+  }
+  assert.ok(BATTLE_ISO.slope < 0 && BATTLE_ISO.skewX > 0 && BATTLE_ISO.yScale < 1);
+});
+
+test('floating damage numbers classify tiers, scale hierarchically, fan out in opposite directions, and animate pop/fade', () => {
+  // Tier classification
+  assert.equal(classifyDamageNumberKind({ isCrit: false }), 'normal');
+  assert.equal(classifyDamageNumberKind({ isCrit: false, isShell: true }), 'shell');
+  assert.equal(classifyDamageNumberKind({ isCrit: false, isExtra: true }), 'extra');
+  assert.equal(classifyDamageNumberKind({ isCrit: true }), 'crit');
+  assert.equal(classifyDamageNumberKind({ isCrit: true, isExtra: true }), 'crit_extra');
+  // Crit outranks shell absorb so crits still feel rewarding
+  assert.equal(classifyDamageNumberKind({ isCrit: true, isShell: true }), 'crit');
+
+  // Visual hierarchy (shell < normal < extra < crit < crit_extra)
+  const shell = computeDamageNumberStyle('shell');
+  const normal = computeDamageNumberStyle('normal');
+  const extra = computeDamageNumberStyle('extra');
+  const crit = computeDamageNumberStyle('crit');
+  const critExtra = computeDamageNumberStyle('crit_extra');
+  assert.ok(shell.baseScale < normal.baseScale);
+  assert.ok(normal.baseScale < extra.baseScale);
+  assert.ok(extra.baseScale < crit.baseScale);
+  assert.ok(crit.baseScale < critExtra.baseScale);
+  assert.ok(shell.drawOrder < normal.drawOrder);
+  assert.ok(normal.drawOrder < extra.drawOrder);
+  assert.ok(extra.drawOrder < crit.drawOrder);
+  assert.ok(crit.drawOrder < critExtra.drawOrder);
+  assert.equal(normal.suffix, '');
+  assert.equal(extra.suffix, '+');
+  assert.equal(crit.suffix, '!');
+  assert.equal(critExtra.suffix, '!!');
+
+  // Alternating directional fan scatter
+  const left = computeDamageNumberVelocity('normal', 0, 0.5);
+  const right = computeDamageNumberVelocity('normal', 1, 0.5);
+  assert.ok(left.vx < 0 && right.vx > 0, 'consecutive hits should launch in opposite horizontal directions');
+  assert.ok(left.vy < 0 && right.vy < 0, 'all damage particles should pop upward initially');
+  assert.ok(left.gravity > 0 && right.gravity > 0, 'damage particles should arc under gravity');
+
+  // Render pop-in overshoot, crisp mid-flight hold, and late exit fade
+  const pop = computeFloatingTextRenderState('crit', 0.1);
+  const mid = computeFloatingTextRenderState('crit', 0.4);
+  const end = computeFloatingTextRenderState('crit', 0.9);
+  assert.ok(pop.scaleMult > 1.2, 'crit should overshoot during pop-in');
+  assert.equal(mid.alpha, 1, 'number should stay 100% opaque mid-flight');
+  assert.ok(end.alpha < 0.5, 'number should fade smoothly near end of life');
+});
+
+test('worlds 4, 5, and 6 expand cleanly to 4, 5, and 5 isometric lanes', () => {
+  for (const s of [1, 2, 3]) {
+    assert.equal(getStageById(`4-${s}`).laneCount, 4);
+    assert.equal(getStageById(`5-${s}`).laneCount, 5);
+    assert.equal(getStageById(`6-${s}`).laneCount, 5);
+  }
+  assert.equal(getStageLaneCount(4), 4);
+  assert.equal(getStageLaneCount(5), 5);
+  assert.equal(getActiveLaneYs(4).length, 4);
+  assert.equal(getActiveLaneYs(5).length, 5);
+  assert.equal(getBridgeLaneLayouts(4).lanes.length, 4);
+  assert.equal(getBridgeLaneLayouts(5).lanes.length, 5);
+  assert.equal(getDefaultLaneIndex(4), 1);
+  assert.equal(getDefaultLaneIndex(5), 2);
+
+  // Formations use outer lanes symmetrically without out-of-bounds indices
+  for (const kind of ['staggered_2', 'pincer', 'tank_escort', 'wedge'] as const) {
+    for (const slot of buildEnemyFormation(kind, 4)) {
+      assert.ok(slot.laneIndex >= 0 && slot.laneIndex < 4);
+    }
+    for (const slot of buildEnemyFormation(kind, 5)) {
+      assert.ok(slot.laneIndex >= 0 && slot.laneIndex < 5);
+    }
+  }
+
+  // Bridge purity handles all 5 lanes accurately
+  assert.equal(computeBridgePurityPct([100, 100, 100, 100, 500], 100, 500, 5), 20);
+  assert.equal(computeBridgePurityPct([500, 500, 500, 500, 500], 100, 500, 5), 100);
+
+  // Isometric terrace metrics for 4 and 5 lanes remain positive and non-overlapping
+  for (const n of [4, 5]) {
+    const m = getIsoLaneTerraceMetrics(n);
+    assert.ok(m.deckHalfH > 12 && m.cliffH > 10);
+    assert.ok(Math.abs(m.deckHalfH * 2 + m.cliffH - m.pitch) < 1e-6);
+  }
+});

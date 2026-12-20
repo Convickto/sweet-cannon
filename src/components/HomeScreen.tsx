@@ -66,7 +66,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-20 overflow-y-auto overflow-x-hidden pointer-events-none">
-      <div className="min-h-full w-full flex flex-col justify-between gap-2 sm:gap-3 px-2.5 py-2 sm:px-6 sm:py-5">
+      <div className="min-h-full w-full flex flex-col justify-between gap-2 sm:gap-3 px-2.5 pt-2 sm:px-6 sm:pt-5 platform-safe-bottom">
         {/* Top Safe Strip: Cocoa status bar + Daily + Settings */}
         <div className="flex flex-wrap items-center justify-between gap-2 pointer-events-auto w-full">
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 bakery-cocoa-pill text-white px-3 py-1.5 sm:px-3.5 sm:py-1.5 rounded-2xl max-w-full">

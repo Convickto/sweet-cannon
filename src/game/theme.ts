@@ -76,6 +76,26 @@ export const BRIDGE_LANE_THEMES: readonly BridgeLaneTheme[] = [
     grout: '#a8dfd0',
     tiles: ['#c4f5e4', '#e8fff7', '#a6ebd6', '#fff2df'],
   },
+  {
+    top: 88,
+    h: 90,
+    fill: '#efe6ff',
+    edge: '#a855f7',
+    sprinkle: '#ff5ca8',
+    shade: 'rgba(139, 92, 246, 0.10)',
+    grout: '#cbb6ea',
+    tiles: ['#e2d1ff', '#f5eeff', '#d4bbff', '#ffe8f5'],
+  },
+  {
+    top: 325,
+    h: 90,
+    fill: '#ffe9d6',
+    edge: '#fb7185',
+    sprinkle: '#38bdf8',
+    shade: 'rgba(234, 88, 12, 0.09)',
+    grout: '#e8c0a2',
+    tiles: ['#ffd9ba', '#fff1e4', '#ffc7a3', '#ffe8dc'],
+  },
 ] as const;
 
 export const STRAW_CORRIDOR_COLORS: Record<ChamberCorridor, { hex: string; rgb: string }> = {

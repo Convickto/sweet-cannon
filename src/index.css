@@ -16,6 +16,15 @@
   --bakery-parchment-deep: #f8e6ce;
   --bakery-ink: #3b1912;
   --bakery-ink-muted: #6c3f31;
+  --platform-badge-inset: max(58px, calc(env(safe-area-inset-bottom) + 50px));
+}
+
+.platform-safe-bottom {
+  padding-bottom: var(--platform-badge-inset);
+}
+
+.platform-safe-modal {
+  max-height: calc(100dvh - 18px - var(--platform-badge-inset));
 }
 
 html,

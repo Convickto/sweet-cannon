@@ -178,7 +178,7 @@ export interface StageDefinition {
   castleMaxHp: number;
   funnelCount: number;
   verticalPlatformsMove: boolean;
-  laneCount?: 1 | 2 | 3;
+  laneCount?: 1 | 2 | 3 | 4 | 5;
   rewardCoinsBonus: number;
   mapNodePos: { xPct: number; yPct: number };
 }
@@ -396,7 +396,7 @@ export interface RunHudSnapshot {
   heroReserveCount: number;
   heroReserveMax: number;
   heroControlMode: HeroControlMode;
-  laneCount: 1 | 2 | 3;
+  laneCount: 1 | 2 | 3 | 4 | 5;
   heroLaneIndex: number;
   heroManualLane: number | null;
   heroManualReturnSec: number;

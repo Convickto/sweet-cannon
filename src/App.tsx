@@ -7,15 +7,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AchievementToast } from './components/AchievementToast';
 import { AchievementsModal } from './components/AchievementsModal';
 import { ArsenalModal } from './components/ArsenalModal';
+import { BuildingUpgradeModal } from './components/BuildingUpgradeModal';
 import { DialogueBox } from './components/DialogueBox';
-import { EvolutionTreeModal } from './components/EvolutionTreeModal';
 import {
   GameBottomDock,
   GameTopBar,
   PlayfieldAlerts,
   PlayfieldGuideStrip,
 } from './components/GameHud';
-import { HomeScreen } from './components/HomeScreen';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { MeltTransition } from './components/MeltTransition';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -24,6 +23,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { SplashScreen } from './components/SplashScreen';
 import { StoryModal } from './components/StoryModal';
+import { TownHomeScreen } from './components/TownHomeScreen';
 import { WorldMapModal } from './components/WorldMapModal';
 import { audioEngine } from './game/audio';
 import { BALANCE } from './game/balance';
@@ -54,6 +54,12 @@ import {
   saveProgressData,
   setMuteFlag,
 } from './game/storage';
+import {
+  getBuildingForEvolutionNode,
+  getBuildingProgress,
+  getBuildingStageLabel,
+  type TownBuildingId,
+} from './game/town';
 import type {
   AccessibilitySettings,
   AchievementDef,
@@ -74,7 +80,8 @@ import type {
 type ActiveModal =
   | 'none'
   | 'worlds'
-  | 'evolution'
+  | 'castle'
+  | 'hero'
   | 'arsenal'
   | 'shop'
   | 'achievements'
@@ -133,6 +140,7 @@ export default function App() {
   const [meltActive, setMeltActive] = useState(false);
   const [caption, setCaption] = useState<string | null>(null);
   const [dailyNotice, setDailyNotice] = useState<string | null>(null);
+  const [stageUpBuildingId, setStageUpBuildingId] = useState<TownBuildingId | null>(null);
   const [onboardingCue, setOnboardingCue] = useState<OnboardingCue | null>(null);
   const [activeTip, setActiveTip] = useState<MechanicTipDef | null>(null);
   const [pausedForTip, setPausedForTip] = useState(false);
@@ -325,9 +333,15 @@ export default function App() {
   // Clear daily notice banner quickly
   useEffect(() => {
     if (!dailyNotice) return;
-    const t = window.setTimeout(() => setDailyNotice(null), 2000);
+    const t = window.setTimeout(() => setDailyNotice(null), 2400);
     return () => window.clearTimeout(t);
   }, [dailyNotice]);
+
+  useEffect(() => {
+    if (!stageUpBuildingId) return;
+    const t = window.setTimeout(() => setStageUpBuildingId(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [stageUpBuildingId]);
 
   useEffect(() => {
     engineRef.current?.setModalPaused(activeModal !== 'none');
@@ -399,6 +413,32 @@ export default function App() {
   const openWorlds = useCallback(() => setActiveModal('worlds'), []);
   const openHowToPlay = useCallback(() => setActiveModal('howtoplay'), []);
 
+  const handleOpenBuilding = useCallback((buildingId: TownBuildingId) => {
+    switch (buildingId) {
+      case 'castelo':
+        setActiveModal('castle');
+        break;
+      case 'heroi':
+        setActiveModal('hero');
+        break;
+      case 'arsenal':
+        setActiveModal('arsenal');
+        break;
+      case 'loja_forja':
+        setActiveModal('shop');
+        break;
+      case 'observatorio':
+        setActiveModal('worlds');
+        break;
+      case 'mural':
+        setActiveModal('achievements');
+        break;
+      case 'historia':
+        setActiveModal('story');
+        break;
+    }
+  }, []);
+
   const handleToggleMute = useCallback(() => {
     const nextMuted = !audioEngine.isMuted();
     audioEngine.setMuted(nextMuted);
@@ -432,9 +472,28 @@ export default function App() {
   }, [persistSave]);
 
   const handleUpgradeEvolution = useCallback((nodeId: string) => {
-    const next = buyEvolutionNode(saveRef.current, nodeId);
+    const prevSave = saveRef.current;
+    const next = buyEvolutionNode(prevSave, nodeId);
     if (next) {
       audioEngine.playUnlock();
+      const targetBuilding = getBuildingForEvolutionNode(nodeId);
+      const prevCastleStage = getBuildingProgress('castelo', prevSave).stage;
+      const nextCastleStage = getBuildingProgress('castelo', next).stage;
+      if (targetBuilding) {
+        const prevStage = getBuildingProgress(targetBuilding.id, prevSave).stage;
+        const nextStage = getBuildingProgress(targetBuilding.id, next).stage;
+        if (nextStage > prevStage) {
+          setStageUpBuildingId(targetBuilding.id);
+          setDailyNotice(
+            `${targetBuilding.shortLabel} evoluiu para ${getBuildingStageLabel(nextStage)}!`
+          );
+        } else if (nextCastleStage > prevCastleStage) {
+          setStageUpBuildingId('castelo');
+          setDailyNotice(
+            `Castelo evoluiu para ${getBuildingStageLabel(nextCastleStage)}!`
+          );
+        }
+      }
       persistSave(next);
     }
   }, [persistSave]);
@@ -692,23 +751,18 @@ export default function App() {
         />
       )}
 
-      {/* Home / Title */}
+      {/* Fullscreen Evolving Confectionery Town Hub */}
       {screenState === 'title' && activeModal === 'none' && (
-        <HomeScreen
+        <TownHomeScreen
           save={save}
           selectedStageId={selectedStageId}
           mode={mode}
-          onSelectMode={setMode}
           onStartPlay={() => triggerMeltTransition(() => startStageRun(selectedStageId, mode))}
-          onOpenWorlds={() => setActiveModal('worlds')}
-          onOpenEvolution={() => setActiveModal('evolution')}
-          onOpenArsenal={() => setActiveModal('arsenal')}
-          onOpenShop={() => setActiveModal('shop')}
-          onOpenAchievements={() => setActiveModal('achievements')}
-          onOpenStory={() => setActiveModal('story')}
+          onOpenBuilding={handleOpenBuilding}
           onOpenHowToPlay={() => setActiveModal('howtoplay')}
           onOpenSettings={() => setActiveModal('settings')}
           onClaimDaily={handleClaimDaily}
+          stageUpBuildingId={stageUpBuildingId}
         />
       )}
 
@@ -745,11 +799,13 @@ export default function App() {
         />
       )}
 
-      {activeModal === 'evolution' && (
-        <EvolutionTreeModal
+      {(activeModal === 'castle' || activeModal === 'hero') && (
+        <BuildingUpgradeModal
+          buildingId={activeModal === 'castle' ? 'castelo' : 'heroi'}
           save={save}
           onUpgradeNode={handleUpgradeEvolution}
           onSelectSpecialization={handleSelectSpecialization}
+          onNavigateBuilding={handleOpenBuilding}
           onClose={closeModal}
         />
       )}
@@ -759,6 +815,9 @@ export default function App() {
           save={save}
           onEquipCandy={handleEquipCandy}
           onUnlockCandy={handleUnlockCandy}
+          onUpgradeNode={handleUpgradeEvolution}
+          onSelectSpecialization={handleSelectSpecialization}
+          onNavigateBuilding={handleOpenBuilding}
           onClose={closeModal}
         />
       )}
@@ -770,6 +829,8 @@ export default function App() {
           onBuyCrystalItem={handleBuyCrystalItem}
           onEquipSkin={handleEquipSkin}
           onToggleBoost={handleToggleBoost}
+          onUpgradeNode={handleUpgradeEvolution}
+          onNavigateBuilding={handleOpenBuilding}
           onClose={closeModal}
         />
       )}
@@ -814,7 +875,7 @@ export default function App() {
       {dailyNotice && (
         <div
           role="status"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-24px)] text-center px-5 py-3 rounded-2xl candy-btn-gold text-sm sm:text-base"
+          className="fixed bottom-[calc(var(--platform-badge-inset)+12px)] left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-24px)] text-center px-5 py-3 rounded-2xl candy-btn-gold text-sm sm:text-base"
         >
           {dailyNotice}
         </div>

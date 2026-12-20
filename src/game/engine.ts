@@ -72,22 +72,30 @@ import {
 import {
   advanceCannonManualCharge,
   buildEnemyFormation,
+  canThreatHitHero,
   circleIntersectsRect,
   circlesCollide,
+  classifyDamageNumberKind,
   classifyTwoFingerMove,
   classifyTwoFingerRelease,
   closestPointOnSegment,
   addUltimateTemperature,
+  computeAssistedReturnDelaySec,
   computeBossCeasefireCooldowns,
   computeBossVolleyLanes,
   computeBridgePurityPct,
   computeCanvasBackingSize,
   computeCappedCloneBatch,
+  computeDamageNumberStyle,
+  computeDamageNumberVelocity,
   computeEffectiveLongArcMult,
   computeFireModeBonusDuration,
   computeFunnelOutcome,
   computeFunnelX,
   computeHeroFireSalvo,
+  computeLaneHazardTimings,
+  computeLaneJumpDurationSec,
+  computeLaneJumpThreshold,
   computeMaxSimultaneousLaneHazards,
   computeOvenChargeGain,
   computeProjectileDamage,
@@ -115,6 +123,7 @@ import {
   getStageByWorldAndIndex,
   getStageLaneCount,
   getWaveMutatorLabel,
+  isHeroAirborne,
   isHeroDirectTap,
   isUltimateCrestTap,
   nearestLaneIndex,
@@ -125,6 +134,7 @@ import {
   pickWaveMutator,
   reflectVelocityOverNormal,
   resolveHeroTrackingState,
+  screenToBattle,
   shouldHeroAutoFire,
   shouldTriggerMidBridgeLaneHop,
   stepFireModeBonusTimer,
@@ -286,12 +296,14 @@ export class SweetCannonEngine {
   private dangerNoticeTimer = 0;
   private wasInDanger = false;
   private breakHintTimer = 2.2;
-  private laneTaintFrontX: [number, number, number] = [
+  private laneTaintFrontX: number[] = [
+    BALANCE.ENEMY_SPAWN_X,
+    BALANCE.ENEMY_SPAWN_X,
     BALANCE.ENEMY_SPAWN_X,
     BALANCE.ENEMY_SPAWN_X,
     BALANCE.ENEMY_SPAWN_X,
   ];
-  private lanePurifyPulse: [number, number, number] = [0, 0, 0];
+  private lanePurifyPulse: number[] = [0, 0, 0, 0, 0];
 
   // Run progress
   private score = 0;
@@ -377,10 +389,11 @@ export class SweetCannonEngine {
   private particleCursor = 0;
   private projectileCursor = 0;
   private textCursor = 0;
+  private damageFanCursor = 0;
   private puddleCursor = 0;
   private rippleCursor = 0;
   private splitArcCursor = 0;
-  private laneXsCache: [number[], number[], number[]] = [[], [], []];
+  private laneXsCache: number[][] = [[], [], [], [], []];
   private existingGatesScratch: { corridor: ChamberCorridor; y: number }[] = [];
 
   private resizeObserver: ResizeObserver | null = null;
@@ -598,6 +611,7 @@ export class SweetCannonEngine {
     for (let i = 0; i < BALANCE.MAX_FLOATING_TEXTS; i++) {
       this.floatingTexts.push({
         active: false,
+        kind: 'callout',
         x: 0,
         y: 0,
         startX: 0,
@@ -606,10 +620,17 @@ export class SweetCannonEngine {
         ctrlY: 0,
         endX: 0,
         endY: 0,
+        vx: 0,
+        vy: 0,
+        gravity: 0,
+        drag: 0,
+        rot: 0,
+        vRot: 0,
         life: 0,
         maxLife: 0.45,
         text: '',
         color: '#fff',
+        secondaryColor: '#fff',
         scale: 1,
       });
     }
@@ -781,7 +802,7 @@ export class SweetCannonEngine {
         this.heroManualFireHeld = false;
         this.heroManualShotQueued = false;
         if (this.heroManualLane !== null) {
-          this.heroManualReturnTimer = BALANCE.HERO_MANUAL_RETURN_DELAY_SEC;
+          this.heroManualReturnTimer = computeAssistedReturnDelaySec(this.mode);
         }
       }
       if (this.screenState === 'playing') {
@@ -835,7 +856,7 @@ export class SweetCannonEngine {
     return this.save.settings.heroControlMode ?? 'assisted';
   }
 
-  private getLaneCount(): 1 | 2 | 3 {
+  private getLaneCount(): 1 | 2 | 3 | 4 | 5 {
     return getStageLaneCount(this.stage);
   }
 
@@ -1068,11 +1089,11 @@ export class SweetCannonEngine {
     const heroSafeX = this.getHeroX() + 34;
     if (this.stage.objectiveKind === 'purify_bridge') {
       const startFront = heroSafeX + (spawnX - heroSafeX) * 0.42;
-      this.laneTaintFrontX = [startFront, startFront, startFront];
+      this.laneTaintFrontX = [startFront, startFront, startFront, startFront, startFront];
     } else {
-      this.laneTaintFrontX = [spawnX, spawnX, spawnX];
+      this.laneTaintFrontX = [spawnX, spawnX, spawnX, spawnX, spawnX];
     }
-    this.lanePurifyPulse = [0, 0, 0];
+    this.lanePurifyPulse = [0, 0, 0, 0, 0];
 
     const stageScaling = computeStageEnemyScaling(this.world.difficulty, this.stage.stageInWorld, this.mode);
     const gorCastleRank = this.save.evolutionRanks['gor_castle_wall'] ?? 0;
@@ -1471,8 +1492,9 @@ export class SweetCannonEngine {
         : Math.max(0, Math.min(laneYs.length - 1, Math.round(laneIndex)));
     const changed = clamped !== this.heroManualLane;
     this.heroManualLane = clamped;
+    const returnDelaySec = computeAssistedReturnDelaySec(this.mode);
     this.heroManualReturnTimer =
-      mode === 'assisted' && clamped !== null ? BALANCE.HERO_MANUAL_RETURN_DELAY_SEC : 0;
+      mode === 'assisted' && clamped !== null ? returnDelaySec : 0;
     if (changed) {
       this.heroSquashX = 0.9;
       this.heroSquashY = 1.12;
@@ -1483,11 +1505,11 @@ export class SweetCannonEngine {
         }
         const targetLaneY = laneYs[clamped] ?? laneYs[0] ?? BALANCE.HERO_Y;
         const deltaY = targetLaneY - this.heroY;
-        if (Math.abs(deltaY) >= 42) {
+        if (Math.abs(deltaY) >= computeLaneJumpThreshold(laneYs)) {
           this.heroJumpDir = deltaY < 0 ? -1 : 1;
           this.heroJumpStartY = this.heroY;
           this.heroJumpEndY = targetLaneY;
-          this.heroJumpDuration = Math.abs(deltaY) > 175 ? 0.68 : 0.44;
+          this.heroJumpDuration = computeLaneJumpDurationSec(deltaY, laneYs);
           this.heroJumpTimer = this.heroJumpDuration;
           this.heroJumpProgress = 0;
           this.heroJumpCooldown = 0.14;
@@ -1554,7 +1576,7 @@ export class SweetCannonEngine {
     this.syncStrawRoutesToHeroX();
     const spawnX = this.getEnemySpawnX();
     const heroSafeX = this.getHeroX() + 34;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < this.laneTaintFrontX.length; i++) {
       this.laneTaintFrontX[i] =
         this.screenState === 'playing'
           ? Math.max(heroSafeX, Math.min(spawnX, this.laneTaintFrontX[i]))
@@ -1708,8 +1730,12 @@ export class SweetCannonEngine {
       return;
     }
 
-    if (logicalY >= BALANCE.BATTLE_LANE_TOP - 22 && logicalY <= BALANCE.BATTLE_LANE_BOTTOM + 18) {
-      if (isHeroDirectTap(rawX, logicalY, heroX, this.heroY)) {
+    const battlePt = screenToBattle(rawX, logicalY);
+    const heroPt = isHeroDirectTap(battlePt.x, battlePt.y, heroX, this.heroY);
+    const onIsoBridge =
+      battlePt.y >= BALANCE.BATTLE_LANE_TOP - 28 && battlePt.y <= BALANCE.BATTLE_LANE_BOTTOM + 18;
+    if (onIsoBridge || (logicalY >= BALANCE.BATTLE_LANE_TOP - 22 && logicalY <= BALANCE.BATTLE_LANE_BOTTOM + 18 && battlePt.y <= BALANCE.BATTLE_LANE_BOTTOM + 36)) {
+      if (heroPt) {
         this.pointerHeroTapPending = true;
         this.pointerHeroTapId = e.pointerId;
         this.pointerHeroTapStartX = e.clientX;
@@ -1727,7 +1753,7 @@ export class SweetCannonEngine {
         return;
       }
       const laneYs = this.getActiveLaneYs();
-      const clickedLane = pickLaneFromLogicalY(logicalY, laneYs);
+      const clickedLane = pickLaneFromLogicalY(battlePt.y, laneYs);
       const currentLane = this.heroManualLane ?? nearestLaneIndex(this.heroY, laneYs);
       this.pointerHeroBridgeActive = true;
       if (mode === 'manual' && clickedLane === currentLane) {
@@ -1787,8 +1813,8 @@ export class SweetCannonEngine {
         this.pointerHeroTapId = null;
         if (this.getHeroControlMode() !== 'auto') {
           this.pointerHeroBridgeActive = true;
-          const logicalY = this.screenToLogicalY(e.clientY);
-          this.setHeroLane(pickLaneFromLogicalY(logicalY, this.getActiveLaneYs()));
+          const battlePt = screenToBattle(this.screenToRawLogicalX(e.clientX), this.screenToLogicalY(e.clientY));
+          this.setHeroLane(pickLaneFromLogicalY(battlePt.y, this.getActiveLaneYs()));
         }
       }
       return;
@@ -1796,8 +1822,8 @@ export class SweetCannonEngine {
 
     if (this.pointerHeroBridgeActive) {
       this.idleTime = 0;
-      const logicalY = this.screenToLogicalY(e.clientY);
-      this.setHeroLane(pickLaneFromLogicalY(logicalY, this.getActiveLaneYs()));
+      const battlePt = screenToBattle(this.screenToRawLogicalX(e.clientX), this.screenToLogicalY(e.clientY));
+      this.setHeroLane(pickLaneFromLogicalY(battlePt.y, this.getActiveLaneYs()));
       return;
     }
 
@@ -2159,13 +2185,13 @@ export class SweetCannonEngine {
     const lanes = this.laneXsCache;
     const laneYs = this.getActiveLaneYs();
     const laneCount = this.getLaneCount();
-    lanes[0].length = 0;
-    lanes[1].length = 0;
-    lanes[2].length = 0;
+    for (let i = 0; i < lanes.length; i++) {
+      lanes[i].length = 0;
+    }
     for (const e of this.enemies) {
       if (!e.active || e.dying) continue;
       const laneIdx = nearestLaneIndex(e.y, laneYs);
-      lanes[laneIdx].push(e.x);
+      lanes[laneIdx]?.push(e.x);
     }
     const finalSweepReady =
       this.waveIndex >= this.stage.wavesCount &&
@@ -2180,23 +2206,19 @@ export class SweetCannonEngine {
     const recoverySpeed = baseRecovery * this.getArenaSpeedScale();
     for (let i = 0; i < laneCount; i++) {
       this.laneTaintFrontX[i] = updateLaneTaintFront({
-        currentFrontX: this.laneTaintFrontX[i],
+        currentFrontX: this.laneTaintFrontX[i] ?? spawnX,
         heroSafeX,
         spawnX,
-        enemyXsInLane: lanes[i],
-        purifyImpulsePx: this.lanePurifyPulse[i],
+        enemyXsInLane: lanes[i] ?? [],
+        purifyImpulsePx: this.lanePurifyPulse[i] ?? 0,
         recoverySpeedPxPerSec: recoverySpeed,
         dt,
       });
       this.lanePurifyPulse[i] = 0;
     }
-    if (laneCount < 2) {
-      this.laneTaintFrontX[1] = spawnX;
-      this.lanePurifyPulse[1] = 0;
-    }
-    if (laneCount < 3) {
-      this.laneTaintFrontX[2] = spawnX;
-      this.lanePurifyPulse[2] = 0;
+    for (let i = laneCount; i < this.laneTaintFrontX.length; i++) {
+      this.laneTaintFrontX[i] = spawnX;
+      this.lanePurifyPulse[i] = 0;
     }
 
     if (
@@ -2207,7 +2229,7 @@ export class SweetCannonEngine {
       !this.hasActiveEnemiesOnScreen() &&
       this.getBridgePurityPct() >= 96
     ) {
-      this.laneTaintFrontX = [spawnX, spawnX, spawnX];
+      this.laneTaintFrontX = [spawnX, spawnX, spawnX, spawnX, spawnX];
       this.triggerStageVictory('Ponte purificada!');
     }
   }
@@ -2249,6 +2271,10 @@ export class SweetCannonEngine {
     }
   }
 
+  private isHeroAirborne(): boolean {
+    return isHeroAirborne(this.heroJumpTimer, this.heroJumpProgress);
+  }
+
   private updateHeroTracking(dt: number): void {
     const laneCount = this.getLaneCount();
     const activeLaneYs = this.getActiveLaneYs();
@@ -2262,6 +2288,7 @@ export class SweetCannonEngine {
       holdingLaneInput: this.pointerHeroBridgeActive || this.gestureMode === 'hero_swipe',
       dt,
       laneYs: activeLaneYs,
+      returnDelaySec: computeAssistedReturnDelaySec(this.mode),
     });
     this.heroManualLane = tracked.heroManualLane;
     this.heroManualReturnTimer = tracked.returnTimerSec;
@@ -2285,12 +2312,13 @@ export class SweetCannonEngine {
       this.heroTargetY = closest ? closest.y : defaultHeroY;
     }
 
+    const jumpThreshold = computeLaneJumpThreshold(activeLaneYs);
     const diff = this.heroTargetY - this.heroY;
-    if (Math.abs(diff) >= 72 && this.heroJumpTimer <= 0 && this.heroJumpCooldown <= 0) {
+    if (Math.abs(diff) >= jumpThreshold && this.heroJumpTimer <= 0 && this.heroJumpCooldown <= 0) {
       this.heroJumpDir = diff < 0 ? -1 : 1;
       this.heroJumpStartY = this.heroY;
       this.heroJumpEndY = this.heroTargetY;
-      this.heroJumpDuration = Math.abs(diff) > 175 ? 0.86 : 0.52;
+      this.heroJumpDuration = computeLaneJumpDurationSec(diff, activeLaneYs);
       this.heroJumpTimer = this.heroJumpDuration;
       this.heroJumpProgress = 0;
       this.heroJumpCooldown = 0.22;
@@ -2316,11 +2344,11 @@ export class SweetCannonEngine {
 
     if (this.heroJumpTimer > 0) {
       const liveDiff = this.heroTargetY - this.heroY;
-      if (Math.abs(liveDiff) >= 42 && Math.sign(liveDiff) !== this.heroJumpDir) {
+      if (Math.abs(liveDiff) >= jumpThreshold && Math.sign(liveDiff) !== this.heroJumpDir) {
         this.heroJumpDir = liveDiff < 0 ? -1 : 1;
         this.heroJumpStartY = this.heroY;
         this.heroJumpEndY = this.heroTargetY;
-        this.heroJumpDuration = Math.abs(liveDiff) > 175 ? 0.68 : 0.44;
+        this.heroJumpDuration = computeLaneJumpDurationSec(liveDiff, activeLaneYs);
         this.heroJumpTimer = this.heroJumpDuration;
         this.heroJumpProgress = 0;
       } else if (Math.sign(liveDiff) === this.heroJumpDir) {
@@ -3310,7 +3338,8 @@ export class SweetCannonEngine {
         this.triggerStageVictory('Castelo protegido!');
       } else if (this.stage.objectiveKind === 'purify_bridge') {
         if (this.getBridgePurityPct() >= 96) {
-          this.laneTaintFrontX = [this.getEnemySpawnX(), this.getEnemySpawnX(), this.getEnemySpawnX()];
+          const sx = this.getEnemySpawnX();
+          this.laneTaintFrontX = [sx, sx, sx, sx, sx];
           this.triggerStageVictory('Ponte purificada!');
         }
       } else if (this.stage.objectiveKind === 'seal_portal' || this.stage.objectiveKind === 'charge_oven') {
@@ -3556,13 +3585,10 @@ export class SweetCannonEngine {
         p.active = false;
         audioEngine.playEnemyHit(isCrit);
         this.spawnParticles(this.getEnemySpawnX() + 6, p.y, '#a3e635', 5, 130, 'star');
-        this.spawnFloatingText(
-          this.getEnemySpawnX() - 12,
-          p.y - 12,
-          isCrit ? `-${portalDmg}! Portal` : `-${portalDmg}`,
-          '#bef264',
-          isCrit ? 1.08 : 0.9
-        );
+        this.spawnDamageNumber(this.getEnemySpawnX() - 12, p.y - 12, portalDmg, {
+          isCrit,
+          isExtra: p.damageMult > 1.05,
+        });
         if (this.portalHp <= 0 && this.pendingVictory === null) {
           this.spawnParticles(this.getEnemySpawnX() + 10, BALANCE.HERO_Y, '#ffd63b', 28, 280, 'star');
           this.triggerStageVictory('Portal selado!');
@@ -3624,7 +3650,8 @@ export class SweetCannonEngine {
           : 1.0;
     const rawDamage = Math.max(1, Math.round(rawBase * specDmgMult));
 
-    this.applyDamageToEnemy(e, rawDamage, isCrit, p.x, p.y);
+    const isExtra = p.damageMult > 1.05 || e.shredTimer > 0 || specDmgMult > 1.01;
+    this.applyDamageToEnemy(e, rawDamage, isCrit, p.x, p.y, isExtra);
     this.candiesHit += 1;
 
     if (def.splashRadius > 0) {
@@ -3632,7 +3659,7 @@ export class SweetCannonEngine {
       for (const other of this.enemies) {
         if (!other.active || other.dying || other === e) continue;
         if (doesProjectileHitEnemy(p.x, p.y, def.splashRadius, other)) {
-          this.applyDamageToEnemy(other, Math.round(rawDamage * 0.6), false, p.x, p.y);
+          this.applyDamageToEnemy(other, Math.round(rawDamage * 0.6), false, p.x, p.y, true);
         }
       }
     }
@@ -3649,9 +3676,17 @@ export class SweetCannonEngine {
     }
   }
 
-  private applyDamageToEnemy(e: Enemy, amount: number, isCrit: boolean, hitX: number, hitY: number): void {
+  private applyDamageToEnemy(
+    e: Enemy,
+    amount: number,
+    isCrit: boolean,
+    hitX: number,
+    hitY: number,
+    isExtra = false
+  ): void {
+    const hitShell = e.shellHp > 0;
     let finalDmg = amount;
-    if (e.shellHp > 0) {
+    if (hitShell) {
       const shellAbsorb = Math.min(e.shellHp, Math.round(amount * 0.72));
       e.shellHp -= shellAbsorb;
       finalDmg = Math.max(1, Math.round(amount * 0.52));
@@ -3667,13 +3702,11 @@ export class SweetCannonEngine {
       e.x = Math.min(this.getEnemySpawnX(), e.x + 1.5);
     }
 
-    this.spawnFloatingText(
-      hitX + (Math.random() - 0.5) * 12,
-      hitY - 14,
-      isCrit ? `${finalDmg}!` : `${finalDmg}`,
-      isCrit ? '#ffd63b' : '#ffffff',
-      isCrit ? 1.15 : 0.9
-    );
+    this.spawnDamageNumber(hitX, hitY - 12, finalDmg, {
+      isCrit,
+      isExtra,
+      isShell: hitShell,
+    });
 
     if (isCrit) {
       this.hitstopTimer = Math.max(this.hitstopTimer, BALANCE.HITSTOP_CRIT_SEC);
@@ -3770,7 +3803,7 @@ export class SweetCannonEngine {
         for (const e of this.enemies) {
           if (!e.active || e.dying) continue;
           if (doesProjectileHitEnemy(pd.x, pd.y, pd.radius, e)) {
-            this.applyDamageToEnemy(e, 9, false, e.x, e.y);
+            this.applyDamageToEnemy(e, 9, false, e.x, e.y, true);
           }
         }
       }
@@ -3880,7 +3913,17 @@ export class SweetCannonEngine {
       e.y = Math.max(BALANCE.BATTLE_LANE_TOP + 20, Math.min(BALANCE.BATTLE_LANE_BOTTOM - 20, e.y));
 
       const heroX = this.getHeroX();
-      if (e.x - e.radius <= heroX + 20 && Math.abs(e.y - this.heroY) <= 28) {
+      const heroLaneIdx = nearestLaneIndex(this.heroY, laneYs);
+      const enemyLaneIdx = nearestLaneIndex(e.y, laneYs);
+      if (
+        e.x - e.radius <= heroX + 20 &&
+        Math.abs(e.y - this.heroY) <= 28 &&
+        canThreatHitHero({
+          heroAirborne: this.isHeroAirborne(),
+          heroLaneIndex: heroLaneIdx,
+          threatLaneIndex: enemyLaneIdx,
+        })
+      ) {
         e.active = false;
         this.damageHero(e.damageToHero);
       } else if (e.x - e.radius <= heroX - 18) {
@@ -3974,6 +4017,7 @@ export class SweetCannonEngine {
     const laneCount = this.getLaneCount();
     const laneYs = this.getActiveLaneYs();
     const diffCfg = BALANCE.DIFFICULTY[this.mode];
+    const hazardTimings = computeLaneHazardTimings(this.mode);
     const baseInterval = diffCfg.hazardIntervalSec > 0 ? diffCfg.hazardIntervalSec : this.world.id >= 6 ? 11.5 : 0;
     const requestedMaxHazards =
       diffCfg.maxSimultaneousHazards > 0
@@ -3996,7 +4040,7 @@ export class SweetCannonEngine {
               slot.active = true;
               slot.laneIndex = li;
               slot.state = 'telegraph';
-              slot.maxTimer = 1.5;
+              slot.maxTimer = hazardTimings.telegraphSec;
               slot.timer = slot.maxTimer;
               slot.hitHero = false;
             }
@@ -4008,19 +4052,28 @@ export class SweetCannonEngine {
     }
 
     const heroLane = nearestLaneIndex(this.heroY, laneYs);
+    const heroAirborne = this.isHeroAirborne();
     for (const hz of this.laneHazards) {
       if (!hz.active) continue;
       hz.timer -= dt;
       if (hz.state === 'telegraph') {
         if (hz.timer <= 0) {
           hz.state = 'erupting';
-          hz.maxTimer = 2.8;
+          hz.maxTimer = hazardTimings.eruptingSec;
           hz.timer = hz.maxTimer;
           const laneY = laneYs[hz.laneIndex] ?? laneYs[0] ?? BALANCE.HERO_Y;
           this.spawnParticles(this.getHeroX() + 42, laneY, '#a3e635', 10, 140, 'star');
         }
       } else {
-        if (!hz.hitHero && hz.laneIndex === heroLane && this.heroHurtTimer <= 0) {
+        if (
+          !hz.hitHero &&
+          canThreatHitHero({
+            heroAirborne,
+            heroLaneIndex: heroLane,
+            threatLaneIndex: hz.laneIndex,
+            heroHurtTimerSec: this.heroHurtTimer,
+          })
+        ) {
           hz.hitHero = true;
           this.damageHero(1);
         }
@@ -4130,11 +4183,12 @@ export class SweetCannonEngine {
           if (hazardSlot) {
             const pickLanes = pickHazardLanes(heroLane, 1, laneCount);
             if (pickLanes.length > 0) {
+              const hazardTimings = computeLaneHazardTimings(this.mode);
               hazardSlot.active = true;
               hazardSlot.laneIndex = pickLanes[0] ?? heroLane;
               hazardSlot.state = 'telegraph';
-              hazardSlot.maxTimer = 1.5;
-              hazardSlot.timer = 1.5;
+              hazardSlot.maxTimer = hazardTimings.telegraphSec;
+              hazardSlot.timer = hazardSlot.maxTimer;
               hazardSlot.hitHero = false;
             }
           }
@@ -4180,6 +4234,9 @@ export class SweetCannonEngine {
     const heroX = this.getHeroX();
     const minX = this.getBattleLeft() - 20;
     const maxX = this.getBattleRight() + 20;
+    const laneYs = this.getActiveLaneYs();
+    const heroLaneIdx = nearestLaneIndex(this.heroY, laneYs);
+    const heroAirborne = this.isHeroAirborne();
 
     for (const v of this.vitamins) {
       if (!v.active) continue;
@@ -4197,14 +4254,21 @@ export class SweetCannonEngine {
           if (doesProjectileHitEnemy(v.x, v.y, v.radius + 2, e)) {
             v.active = false;
             const dmg = 26 + this.world.difficulty * 8;
-            this.applyDamageToEnemy(e, dmg, true, v.x, v.y);
+            this.applyDamageToEnemy(e, dmg, true, v.x, v.y, true);
             break;
           }
         }
         continue;
       }
 
-      if (circlesCollide(v.x, v.y, v.radius, heroX, this.heroY, 20)) {
+      if (
+        circlesCollide(v.x, v.y, v.radius, heroX, this.heroY, 20) &&
+        canThreatHitHero({
+          heroAirborne,
+          heroLaneIndex: heroLaneIdx,
+          threatLaneIndex: nearestLaneIndex(v.y, laneYs),
+        })
+      ) {
         if (reflectChance > 0 && Math.random() < reflectChance) {
           v.reflected = true;
           v.x = heroX + 24;
@@ -4343,6 +4407,7 @@ export class SweetCannonEngine {
     this.textCursor = (idx + 1) % this.floatingTexts.length;
     const ft = this.floatingTexts[idx];
     ft.active = true;
+    ft.kind = 'callout';
     ft.startX = x;
     ft.startY = y;
     ft.ctrlX = x + (Math.random() - 0.5) * 24;
@@ -4351,11 +4416,57 @@ export class SweetCannonEngine {
     ft.endY = y - 38;
     ft.x = x;
     ft.y = y;
-    ft.maxLife = 0.45;
+    ft.vx = 0;
+    ft.vy = 0;
+    ft.gravity = 0;
+    ft.drag = 0;
+    ft.rot = 0;
+    ft.vRot = 0;
+    ft.maxLife = 0.52;
     ft.life = ft.maxLife;
     ft.text = text;
     ft.color = color;
+    ft.secondaryColor = color;
     ft.scale = scale;
+  }
+
+  private spawnDamageNumber(
+    x: number,
+    y: number,
+    amount: number,
+    opts: { isCrit: boolean; isExtra?: boolean; isShell?: boolean; suffixOverride?: string }
+  ): void {
+    const idx = this.textCursor % this.floatingTexts.length;
+    this.textCursor = (idx + 1) % this.floatingTexts.length;
+    const ft = this.floatingTexts[idx];
+    const tier = classifyDamageNumberKind(opts);
+    const style = computeDamageNumberStyle(tier);
+    const vel = computeDamageNumberVelocity(tier, this.damageFanCursor++, Math.random());
+    const spawnX = x + (Math.random() - 0.5) * 14;
+    const spawnY = y + (Math.random() - 0.5) * 8;
+
+    ft.active = true;
+    ft.kind = tier;
+    ft.x = spawnX;
+    ft.y = spawnY;
+    ft.startX = spawnX;
+    ft.startY = spawnY;
+    ft.ctrlX = spawnX;
+    ft.ctrlY = spawnY;
+    ft.endX = spawnX;
+    ft.endY = spawnY;
+    ft.vx = vel.vx;
+    ft.vy = vel.vy;
+    ft.gravity = vel.gravity;
+    ft.drag = vel.drag;
+    ft.rot = vel.rot;
+    ft.vRot = vel.vRot;
+    ft.maxLife = style.lifeSec;
+    ft.life = style.lifeSec;
+    ft.text = `${amount}${opts.suffixOverride ?? style.suffix}`;
+    ft.color = style.topColor;
+    ft.secondaryColor = style.bottomColor;
+    ft.scale = style.baseScale;
   }
 
   private updateFloatingTexts(dt: number): void {
@@ -4366,10 +4477,19 @@ export class SweetCannonEngine {
         ft.active = false;
         continue;
       }
-      const t = 1 - ft.life / ft.maxLife;
-      const omt = 1 - t;
-      ft.x = omt * omt * ft.startX + 2 * omt * t * ft.ctrlX + t * t * ft.endX;
-      ft.y = omt * omt * ft.startY + 2 * omt * t * ft.ctrlY + t * t * ft.endY;
+      if (ft.kind === 'callout') {
+        const t = 1 - ft.life / ft.maxLife;
+        const omt = 1 - t;
+        ft.x = omt * omt * ft.startX + 2 * omt * t * ft.ctrlX + t * t * ft.endX;
+        ft.y = omt * omt * ft.startY + 2 * omt * t * ft.ctrlY + t * t * ft.endY;
+      } else {
+        const damp = Math.exp(-ft.drag * dt);
+        ft.vx *= damp;
+        ft.vy += ft.gravity * dt;
+        ft.x += ft.vx * dt;
+        ft.y += ft.vy * dt;
+        ft.rot += ft.vRot * dt;
+      }
     }
   }
 
@@ -4614,7 +4734,7 @@ export class SweetCannonEngine {
       heroLaneIndex,
       heroManualLane: this.heroManualLane,
       heroManualReturnSec: Number(this.heroManualReturnTimer.toFixed(1)),
-      heroManualReturnMaxSec: BALANCE.HERO_MANUAL_RETURN_DELAY_SEC,
+      heroManualReturnMaxSec: computeAssistedReturnDelaySec(this.mode),
       activeFireMode,
       fireModeRemainingSec,
       fireModeMaxSec,
@@ -4661,6 +4781,10 @@ export class SweetCannonEngine {
 
   // ==================== RENDERING ====================
   private renderFrame(): void {
+    // TownHomeScreen fully covers the viewport on 'title'; skip hidden battle canvas redraws
+    if (this.screenState === 'title') {
+      return;
+    }
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = this.currentFps < BALANCE.FPS_LOW_THRESHOLD ? 'low' : 'medium';
@@ -4690,6 +4814,7 @@ export class SweetCannonEngine {
       heroManualLane: this.heroManualLane,
       heroTargetY: this.heroTargetY,
       heroManualReturnTimer: this.heroManualReturnTimer,
+      heroManualReturnMaxSec: computeAssistedReturnDelaySec(this.mode),
       castleHp: this.castleHp,
       castleMaxHp: this.castleMaxHp,
       ovenCharge: this.ovenCharge,
@@ -4795,7 +4920,7 @@ export class SweetCannonEngine {
 
     renderParallaxBackground(ctx, this.logicalViewWidth, this.logicalViewHeight, sceneView);
 
-    if (this.screenState === 'title' || this.screenState === 'boot') {
+    if (this.screenState === 'boot') {
       renderBgCandies(ctx, sceneView);
     }
 
@@ -4803,7 +4928,7 @@ export class SweetCannonEngine {
 
     renderTopBattleBridge(ctx, sceneView);
 
-    if (this.screenState === 'title' || this.screenState === 'boot') {
+    if (this.screenState === 'boot') {
       renderGiantSodaStraws(ctx, false, chamberView);
       renderChibiHero(ctx, cannonHeroView);
       renderCannonPlatform(ctx, cannonHeroView);

@@ -87,11 +87,11 @@ export const CandyModalShell: React.FC<CandyModalShellProps> = ({
       aria-modal="true"
       aria-label={ariaLabel}
       onMouseDown={handleBackdropMouseDown}
-      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center ${backdropClassName} ${paddingClass}`}
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center ${backdropClassName} ${paddingClass} platform-safe-bottom`}
     >
       <div
         data-testid={testId}
-        className={`w-full ${maxWidthClass} ${maxHeightClass} flex flex-col ${SURFACE_CLASSES[surface]} ${roundedClass} overflow-hidden relative ${panelClassName}`}
+        className={`w-full ${maxWidthClass} ${maxHeightClass} platform-safe-modal flex flex-col ${SURFACE_CLASSES[surface]} ${roundedClass} overflow-hidden relative ${panelClassName}`}
       >
         <FrostingDripTop variant={frosting} heightClass={frostingHeightClass} />
         {gemTone && <CandyCornerGems tone={gemTone} insetClass={gemInsetClass} />}

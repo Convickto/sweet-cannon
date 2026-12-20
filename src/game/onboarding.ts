@@ -20,7 +20,7 @@ export interface OnboardingState {
   step: OnboardingStepId;
   stepElapsedSec: number;
   completedNow: boolean;
-  laneCount?: 1 | 2 | 3;
+  laneCount?: 1 | 2 | 3 | 4 | 5;
   ultimateReady?: boolean;
 }
 
@@ -77,7 +77,7 @@ export const MECHANIC_TIPS: Record<MechanicTipId, MechanicTipDef> = {
 export function createOnboardingState(
   stageId: string,
   shouldRunOnboarding: boolean,
-  options?: { laneCount?: 1 | 2 | 3; ultimateReady?: boolean }
+  options?: { laneCount?: 1 | 2 | 3 | 4 | 5; ultimateReady?: boolean }
 ): OnboardingState {
   const active = shouldRunOnboarding && stageId === '1-1';
   return {
@@ -93,7 +93,7 @@ export function createOnboardingState(
 export function advanceOnboardingState(
   state: OnboardingState,
   event: OnboardingEvent,
-  options?: { laneCount?: 1 | 2 | 3; ultimateReady?: boolean }
+  options?: { laneCount?: 1 | 2 | 3 | 4 | 5; ultimateReady?: boolean }
 ): OnboardingState {
   if (!state.active || state.step === 'done') {
     return state.completedNow ? { ...state, completedNow: false } : state;

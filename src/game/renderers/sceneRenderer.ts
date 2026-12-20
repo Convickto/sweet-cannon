@@ -1,7 +1,9 @@
 import { BALANCE } from '../balance';
 import {
+  BATTLE_ISO,
+  battleToScreen,
   getActiveLaneYs,
-  getBridgeLaneLayouts,
+  getIsoLaneTerraceMetrics,
   getStageLaneCount,
   getUltimateCrestPos,
   getUltimateThermometerRect,
@@ -24,8 +26,6 @@ interface StaticLayerCache {
 }
 
 let workshopBackdropCache: StaticLayerCache | null = null;
-let bridgeCanopyCache: StaticLayerCache | null = null;
-let bridgeOverlayStaticCache: StaticLayerCache | null = null;
 
 function ensureWorkshopBackdropCache(
   worldId: number,
@@ -254,175 +254,303 @@ export function renderParallaxBackground(
   }
 }
 
-interface BridgeDeckCacheEntry {
-  key: string;
-  canvas: HTMLCanvasElement;
-  originX: number;
-  width: number;
-  height: number;
+function isoQuadPath(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  x1: number,
+  yBack: number,
+  yFront: number
+): void {
+  const tl = battleToScreen(x0, yBack);
+  const tr = battleToScreen(x1, yBack);
+  const br = battleToScreen(x1, yFront);
+  const bl = battleToScreen(x0, yFront);
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y);
+  ctx.lineTo(tr.x, tr.y);
+  ctx.lineTo(br.x, br.y);
+  ctx.lineTo(bl.x, bl.y);
+  ctx.closePath();
 }
 
-let bridgeDeckCache: BridgeDeckCacheEntry | null = null;
+function renderIsoUnderCliff(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  x1: number,
+  yFront: number,
+  floorBottomY: number,
+  worldId: number
+): void {
+  const bl = battleToScreen(x0, yFront);
+  const br = battleToScreen(x1, yFront);
+  const bridgeTheme = WORLD_WORKSHOP_THEMES[worldId] ?? WORLD_WORKSHOP_THEMES[1];
 
-function ensureBridgeDeckCache(
-  worldId: number,
-  laneCount: 1 | 2 | 3,
-  worldGroundColor: string,
-  roadStartX: number,
-  roadWidth: number,
-  portalEntryX: number,
-  bridgeTop: number,
-  deckHeight: number
-): BridgeDeckCacheEntry | null {
-  if (typeof document === 'undefined') return null;
-  const roundedStart = Math.round(roadStartX);
-  const roundedW = Math.max(60, Math.round(roadWidth));
-  const roundedPortal = Math.round(portalEntryX);
-  const key = `${worldId}:${laneCount}:${worldGroundColor}:${roundedStart}:${roundedW}:${roundedPortal}`;
-  if (bridgeDeckCache && bridgeDeckCache.key === key) {
-    return bridgeDeckCache;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(bl.x - 18, bl.y);
+  ctx.lineTo(br.x + 28, br.y);
+  ctx.lineTo(br.x + 28, floorBottomY);
+  ctx.lineTo(bl.x - 18, floorBottomY);
+  ctx.closePath();
+  const cliffGrad = ctx.createLinearGradient(0, Math.min(bl.y, br.y), 0, floorBottomY);
+  cliffGrad.addColorStop(0, '#9a6035');
+  cliffGrad.addColorStop(0.32, '#7d4a26');
+  cliffGrad.addColorStop(0.7, '#5c3318');
+  cliffGrad.addColorStop(1, bridgeTheme.cabinetBottom);
+  ctx.fillStyle = cliffGrad;
+  ctx.fill();
+  ctx.clip();
+
+  // Horizontal earth strata following the road slope
+  ctx.strokeStyle = 'rgba(42, 20, 8, 0.34)';
+  ctx.lineWidth = 2.2;
+  for (let band = 1; band <= 4; band++) {
+    const offY = band * 26;
+    ctx.beginPath();
+    ctx.moveTo(bl.x - 20, bl.y + offY);
+    ctx.quadraticCurveTo(
+      (bl.x + br.x) * 0.5,
+      (bl.y + br.y) * 0.5 + offY + (band % 2 === 0 ? 5 : -4),
+      br.x + 30,
+      br.y + offY
+    );
+    ctx.stroke();
   }
 
-  const supersample = 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = roundedW * supersample;
-  canvas.height = deckHeight * supersample;
-  const bctx = canvas.getContext('2d');
-  if (!bctx) return null;
-
-  bctx.scale(supersample, supersample);
-  bctx.translate(-roundedStart, -bridgeTop);
-
-  // Warm biscuit mortar bed under active candy walkways
-  bctx.fillStyle = '#f2c894';
-  bctx.fillRect(roundedStart, bridgeTop, roundedW, deckHeight);
-
-  const { lanes } = getBridgeLaneLayouts(laneCount);
-  const rowSplits = laneCount === 1 ? 6 : laneCount === 2 ? 4 : 3;
-  const tileWidths = [46, 62, 54, 48, 58] as const;
-
-  for (let li = 0; li < lanes.length; li++) {
-    const lane = lanes[li];
-    const th = BRIDGE_LANE_THEMES[lane.themeIndex] ?? BRIDGE_LANE_THEMES[1];
-
-    // Base lane glaze + subtle mortar grout
-    bctx.fillStyle = th.grout;
-    bctx.fillRect(roundedStart, lane.top, roundedW, lane.h);
-
-    bctx.save();
-    bctx.beginPath();
-    bctx.rect(roundedStart, lane.top, roundedW, lane.h);
-    bctx.clip();
-
-    const rowH = (lane.h - 10) / rowSplits;
-    const brickStartY = lane.top + 5;
-
-    for (let row = 0; row < rowSplits; row++) {
-      const by = brickStartY + row * rowH;
-      const bh = rowH - 2.5;
-      const stagger = ((row + li) % 2) * 26;
-      let bx = roundedStart - stagger;
-      let col = 0;
-
-      while (bx < roundedStart + roundedW + 24) {
-        const hash = Math.abs((col * 17 + row * 31 + li * 13) | 0);
-        const bw = tileWidths[hash % tileWidths.length] - 3;
-        const fillCol = th.tiles[hash % th.tiles.length];
-
-        // Biscuit/sugar tile body
-        bctx.fillStyle = fillCol;
-        bctx.beginPath();
-        bctx.roundRect(bx + 1.2, by + 1, bw, bh, 4.5);
-        bctx.fill();
-
-        // Top glossy icing highlight + bottom toasted biscuit shadow
-        bctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
-        bctx.fillRect(bx + 4, by + 2.2, Math.max(8, bw - 6), 3);
-
-        bctx.fillStyle = 'rgba(138, 65, 38, 0.14)';
-        bctx.fillRect(bx + 3, by + bh - 3, Math.max(8, bw - 4), 3);
-
-        // Wafer crisp outline
-        bctx.strokeStyle = 'rgba(110, 48, 56, 0.22)';
-        bctx.lineWidth = 1.15;
-        bctx.beginPath();
-        bctx.roundRect(bx + 1.2, by + 1, bw, bh, 4.5);
-        bctx.stroke();
-
-        // Waffle-cone cross-hatching on alternate biscuit tiles
-        if (hash % 3 === 0) {
-          bctx.save();
-          bctx.beginPath();
-          bctx.roundRect(bx + 3, by + 3, bw - 4, bh - 4, 3);
-          bctx.clip();
-          bctx.strokeStyle = 'rgba(148, 72, 42, 0.14)';
-          bctx.lineWidth = 1;
-          for (let wx = bx - bh; wx < bx + bw + bh; wx += 9) {
-            bctx.beginPath();
-            bctx.moveTo(wx, by);
-            bctx.lineTo(wx + bh, by + bh);
-            bctx.moveTo(wx + bh, by);
-            bctx.lineTo(wx, by + bh);
-            bctx.stroke();
-          }
-          bctx.restore();
-        } else if (hash % 7 === 2) {
-          const cx = bx + bw * 0.5 + 1;
-          const cy = by + bh * 0.5 + 1;
-          bctx.fillStyle = th.sprinkle;
-          bctx.globalAlpha = 0.28;
-          for (let p = 0; p < 5; p++) {
-            const ang = (p * Math.PI * 2) / 5;
-            bctx.beginPath();
-            bctx.arc(cx + Math.cos(ang) * 4.2, cy + Math.sin(ang) * 4.2, 2.1, 0, Math.PI * 2);
-            bctx.fill();
-          }
-          bctx.fillStyle = '#ffd63b';
-          bctx.beginPath();
-          bctx.arc(cx, cy, 2.1, 0, Math.PI * 2);
-          bctx.fill();
-          bctx.globalAlpha = 1;
-        }
-
-        bx += bw + 3;
-        col++;
-      }
-    }
-
-    if (worldId > 1) {
-      const wt = WORLD_WORKSHOP_THEMES[worldId] ?? WORLD_WORKSHOP_THEMES[1];
-      bctx.fillStyle = worldGroundColor;
-      bctx.globalAlpha = 0.08;
-      bctx.fillRect(roundedStart, lane.top, roundedW, lane.h);
-      bctx.fillStyle = wt.bridgeBeamTop;
-      bctx.globalAlpha = 0.12;
-      bctx.fillRect(roundedStart, lane.top, roundedW, 3);
-      bctx.globalAlpha = 1;
-    }
-
-    bctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-    bctx.fillRect(roundedStart, lane.top + 1, roundedW, 4);
-    bctx.fillStyle = th.shade;
-    bctx.fillRect(roundedStart, lane.top + lane.h - 9, roundedW, 9);
-
-    bctx.restore();
+  // Embedded rounded stones & pebbles inside cliff face
+  const stoneSpan = Math.max(80, x1 - x0);
+  const steps = Math.max(6, Math.floor(stoneSpan / 62));
+  for (let i = 0; i <= steps; i++) {
+    const sx = x0 + (stoneSpan * i) / steps + Math.sin(i * 3.7) * 14;
+    const sp = battleToScreen(sx, yFront);
+    const depth = 20 + ((i * 29) % 72);
+    const sy = sp.y + depth;
+    if (sy > floorBottomY - 6) continue;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(138, 94, 58, 0.52)' : 'rgba(62, 34, 18, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sy, 10 + (i % 4) * 3, 5 + (i % 3) * 1.5, -0.15, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  bridgeDeckCache = {
-    key,
-    canvas,
-    originX: roundedStart,
-    width: roundedW,
-    height: deckHeight,
-  };
-  return bridgeDeckCache;
+  // Soft cast shadow just under bottom lane lip
+  ctx.strokeStyle = 'rgba(28, 12, 6, 0.52)';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(bl.x - 18, bl.y + 3);
+  ctx.lineTo(br.x + 28, br.y + 3);
+  ctx.stroke();
+  ctx.restore();
 }
 
-function renderCreepingEnemyTurf(
+function renderIsoLaneCliffFace(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  x1: number,
+  yFront: number,
+  cliffH: number,
+  laneIdx: number,
+  worldId: number
+): void {
+  const tl = battleToScreen(x0, yFront);
+  const tr = battleToScreen(x1, yFront);
+  const isFrontLane = worldId >= 1;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y);
+  ctx.lineTo(tr.x, tr.y);
+  ctx.lineTo(tr.x, tr.y + cliffH);
+  ctx.lineTo(tl.x, tl.y + cliffH);
+  ctx.closePath();
+
+  const faceGrad = ctx.createLinearGradient(0, Math.min(tl.y, tr.y), 0, Math.max(tl.y, tr.y) + cliffH);
+  faceGrad.addColorStop(0, '#b57b4a');
+  faceGrad.addColorStop(0.28, '#935c33');
+  faceGrad.addColorStop(1, '#64381c');
+  ctx.fillStyle = faceGrad;
+  ctx.fill();
+
+  ctx.save();
+  ctx.clip();
+
+  // Vertical soil ribs / wafer cracks giving crisp 3D terrace height
+  ctx.strokeStyle = 'rgba(46, 22, 10, 0.34)';
+  ctx.lineWidth = 1.6;
+  const crackStep = 34;
+  for (let cx = Math.floor(x0 / crackStep) * crackStep; cx <= x1 + crackStep; cx += crackStep) {
+    const top = battleToScreen(cx, yFront);
+    const wave = Math.sin(cx * 0.08 + laneIdx * 1.9) * 3.5;
+    ctx.beginPath();
+    ctx.moveTo(top.x, top.y + 2);
+    ctx.lineTo(top.x + wave, top.y + cliffH - 1);
+    ctx.stroke();
+
+    if (isFrontLane && Math.abs(Math.round(cx / crackStep) + laneIdx) % 2 === 0) {
+      ctx.fillStyle = 'rgba(214, 152, 92, 0.24)';
+      ctx.fillRect(top.x + 2, top.y + 5, 10, cliffH * 0.45);
+    }
+  }
+
+  // Dark overhanging shadow line directly beneath terrace deck lip
+  ctx.strokeStyle = 'rgba(42, 18, 8, 0.45)';
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y + 2);
+  ctx.lineTo(tr.x, tr.y + 2);
+  ctx.stroke();
+
+  // Mid strata seam
+  ctx.strokeStyle = 'rgba(48, 22, 10, 0.28)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y + cliffH * 0.56);
+  ctx.lineTo(tr.x, tr.y + cliffH * 0.56);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Clean crisp ink rim along top overhang & bottom crease
+  ctx.strokeStyle = PALETTE.outlineInk;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y);
+  ctx.lineTo(tr.x, tr.y);
+  ctx.stroke();
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y + cliffH);
+  ctx.lineTo(tr.x, tr.y + cliffH);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function renderIsoLaneDeck(
   ctx: CanvasRenderingContext2D,
   laneIdx: number,
-  laneTop: number,
-  laneH: number,
+  themeIdx: number,
+  x0: number,
+  x1: number,
+  yBack: number,
+  yFront: number,
+  worldId: number,
+  worldGroundColor: string
+): void {
+  const th = BRIDGE_LANE_THEMES[themeIdx] ?? BRIDGE_LANE_THEMES[1];
+  const rowSplits = 3;
+  const tileWidths = [46, 58, 52, 48, 54] as const;
+
+  ctx.save();
+  isoQuadPath(ctx, x0, x1, yBack, yFront);
+  ctx.fillStyle = th.grout;
+  ctx.fill();
+  ctx.clip();
+
+  const laneSpanY = yFront - yBack;
+  const rowStep = laneSpanY / rowSplits;
+
+  for (let row = 0; row < rowSplits; row++) {
+    const rBack = yBack + row * rowStep + 1;
+    const rFront = yBack + (row + 1) * rowStep - 1.5;
+    const stagger = ((row + laneIdx) % 2) * 24;
+    let bx = x0 - stagger - 18;
+    let col = 0;
+
+    while (bx < x1 + 24) {
+      const hash = Math.abs((col * 17 + row * 31 + laneIdx * 13) | 0);
+      const bw = tileWidths[hash % tileWidths.length] - 2.5;
+      const fillCol = th.tiles[hash % th.tiles.length];
+
+      const p0 = battleToScreen(bx, rBack);
+      const p1 = battleToScreen(bx + bw, rBack);
+      const p2 = battleToScreen(bx + bw, rFront);
+      const p3 = battleToScreen(bx, rFront);
+
+      ctx.fillStyle = fillCol;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Top icing highlight along angled rear tile edge
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(p0.x + 1, p0.y + 1.5);
+      ctx.lineTo(p1.x - 1, p1.y + 1.5);
+      ctx.stroke();
+
+      // Subtle wafer border
+      ctx.strokeStyle = 'rgba(110, 48, 56, 0.24)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.stroke();
+
+      if (hash % 7 === 2) {
+        const center = battleToScreen(bx + bw * 0.5, (rBack + rFront) * 0.5);
+        ctx.fillStyle = th.sprinkle;
+        ctx.globalAlpha = 0.28;
+        ctx.beginPath();
+        ctx.ellipse(center.x, center.y, 4.5, 2.5, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffd63b';
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      bx += bw + 3;
+      col++;
+    }
+  }
+
+  if (worldId > 1) {
+    ctx.fillStyle = worldGroundColor;
+    ctx.globalAlpha = 0.09;
+    isoQuadPath(ctx, x0, x1, yBack, yFront);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // Front wafer bevel highlight right before cliff drop
+  const fl = battleToScreen(x0, yFront - 4);
+  const fr = battleToScreen(x1, yFront - 4);
+  ctx.strokeStyle = 'rgba(255, 245, 232, 0.45)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(fl.x, fl.y);
+  ctx.lineTo(fr.x, fr.y);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Crisp ink border along rear edge of road terrace
+  const bl = battleToScreen(x0, yBack);
+  const br = battleToScreen(x1, yBack);
+  ctx.strokeStyle = 'rgba(72, 30, 26, 0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(bl.x, bl.y);
+  ctx.lineTo(br.x, br.y);
+  ctx.stroke();
+}
+
+function renderIsoCreepingTurf(
+  ctx: CanvasRenderingContext2D,
+  laneIdx: number,
+  x0: number,
+  x1: number,
+  yBack: number,
+  yFront: number,
   heroSafeX: number,
   portalEntryX: number,
   laneTaintFrontX: number,
@@ -431,369 +559,292 @@ function renderCreepingEnemyTurf(
   const rawFront =
     screenState === 'playing'
       ? Math.max(heroSafeX, Math.min(portalEntryX, laneTaintFrontX))
-      : portalEntryX - 18;
+      : Math.max(heroSafeX, (x0 + portalEntryX) * 0.48);
   const taintX = Math.min(rawFront, portalEntryX - 18);
-  const taintW = portalEntryX - taintX;
-  if (taintW <= 2) return;
+  if (portalEntryX - taintX <= 2) return;
 
   ctx.save();
+  isoQuadPath(ctx, x0, x1, yBack, yFront);
+  ctx.clip();
 
   const buildFrontierPath = (xOffset: number) => {
+    const tr = battleToScreen(x1 + 20, yBack - 4);
+    const br = battleToScreen(x1 + 20, yFront + 4);
+    const steps = 8;
     ctx.beginPath();
-    ctx.moveTo(portalEntryX + 16, laneTop + 1);
-    ctx.lineTo(taintX + xOffset, laneTop + 1);
-    const stepY = 10;
-    for (let y = laneTop + stepY; y <= laneTop + laneH - 2; y += stepY) {
+    ctx.moveTo(tr.x, tr.y);
+    for (let i = 0; i <= steps; i++) {
+      const ly = yBack + ((yFront - yBack) * i) / steps;
       const wave =
-        Math.sin(y * 0.14 + laneIdx * 2.1) * 6.5 +
-        Math.cos(y * 0.31 + laneIdx * 1.4) * 3.5;
-      ctx.lineTo(taintX + xOffset + wave, y);
+        Math.sin(ly * 0.14 + laneIdx * 2.1) * 8 +
+        Math.cos(ly * 0.29 + laneIdx * 1.3) * 4;
+      const pt = battleToScreen(taintX + xOffset + wave, ly);
+      if (i === 0) ctx.lineTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
     }
-    ctx.lineTo(taintX + xOffset, laneTop + laneH - 1);
-    ctx.lineTo(portalEntryX + 16, laneTop + laneH - 1);
+    ctx.lineTo(br.x, br.y);
     ctx.closePath();
   };
 
   buildFrontierPath(0);
-  ctx.clip();
-
-  const turfGrad = ctx.createLinearGradient(taintX - 8, 0, portalEntryX, 0);
-  turfGrad.addColorStop(0, 'rgba(132, 204, 22, 0.78)');
-  turfGrad.addColorStop(0.16, 'rgba(101, 163, 13, 0.88)');
-  turfGrad.addColorStop(0.55, 'rgba(77, 124, 15, 0.93)');
-  turfGrad.addColorStop(1, 'rgba(54, 83, 20, 0.97)');
+  const pLeft = battleToScreen(taintX, (yBack + yFront) * 0.5);
+  const pRight = battleToScreen(portalEntryX, (yBack + yFront) * 0.5);
+  const turfGrad = ctx.createLinearGradient(pLeft.x - 10, pLeft.y, pRight.x, pRight.y);
+  turfGrad.addColorStop(0, '#84cc16');
+  turfGrad.addColorStop(0.18, '#65a30d');
+  turfGrad.addColorStop(0.6, '#4d7c0f');
+  turfGrad.addColorStop(1, '#365314');
   ctx.fillStyle = turfGrad;
-  ctx.fillRect(taintX - 14, laneTop, taintW + 32, laneH);
+  ctx.fill();
 
-  ctx.fillStyle = 'rgba(163, 230, 53, 0.22)';
-  for (let mx = Math.ceil((taintX - 12) / 56) * 56; mx < portalEntryX + 12; mx += 56) {
-    const my = laneTop + 20 + (Math.abs(mx * 13 + laneIdx * 29) % Math.max(20, laneH - 42));
+  // Moss patches aligned to the isometric ground plane
+  ctx.save();
+  buildFrontierPath(0);
+  ctx.clip();
+  for (let mx = Math.ceil((taintX + 10) / 56) * 56; mx < x1 + 12; mx += 56) {
+    const my = yBack + 14 + (Math.abs(mx * 13 + laneIdx * 29) % Math.max(16, yFront - yBack - 28));
+    const mp = battleToScreen(mx, my);
+    ctx.fillStyle = 'rgba(190, 242, 100, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(mx + 14, my, 18, 7, 0.12, 0, Math.PI * 2);
+    ctx.ellipse(mp.x, mp.y, 17, 6.5, -0.16, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.fillStyle = 'rgba(30, 58, 12, 0.26)';
-  for (let mx = Math.ceil((taintX - 10) / 68) * 68; mx < portalEntryX + 12; mx += 68) {
-    const my = laneTop + 18 + (Math.abs(mx * 19 + laneIdx * 17) % Math.max(20, laneH - 36));
-    ctx.beginPath();
-    ctx.ellipse(mx, my, 15, 6, -0.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.strokeStyle = 'rgba(38, 66, 14, 0.65)';
+  // Upright grass tufts popping out of the tilted meadow
+  ctx.strokeStyle = 'rgba(34, 62, 12, 0.72)';
   ctx.lineWidth = 1.6;
   ctx.lineCap = 'round';
-  for (let vx = Math.ceil((taintX - 6) / 36) * 36; vx < portalEntryX + 6; vx += 36) {
-    const vy = laneTop + 16 + (Math.abs(vx * 11 + laneIdx * 23) % Math.max(20, laneH - 32));
+  for (let vx = Math.ceil((taintX + 6) / 38) * 38; vx < x1; vx += 38) {
+    const vy = yBack + 14 + (Math.abs(vx * 11 + laneIdx * 23) % Math.max(16, yFront - yBack - 26));
+    const vp = battleToScreen(vx, vy);
     ctx.beginPath();
-    ctx.moveTo(vx - 3, vy + 2);
-    ctx.lineTo(vx - 5, vy - 5);
-    ctx.moveTo(vx, vy + 2);
-    ctx.lineTo(vx + 1, vy - 6);
-    ctx.moveTo(vx + 3, vy + 2);
-    ctx.lineTo(vx + 5, vy - 4);
+    ctx.moveTo(vp.x - 3, vp.y + 1);
+    ctx.lineTo(vp.x - 5, vp.y - 6);
+    ctx.moveTo(vp.x, vp.y + 1);
+    ctx.lineTo(vp.x + 1, vp.y - 8);
+    ctx.moveTo(vp.x + 3, vp.y + 1);
+    ctx.lineTo(vp.x + 5, vp.y - 5);
     ctx.stroke();
   }
+  ctx.restore();
 
+  // Crisp grass frontier edge
   ctx.strokeStyle = '#365314';
-  ctx.lineWidth = 5;
-  buildFrontierPath(3);
+  ctx.lineWidth = 4.6;
+  buildFrontierPath(2);
   ctx.stroke();
-
-  ctx.strokeStyle = '#bef264';
-  ctx.lineWidth = 2.6;
+  ctx.strokeStyle = '#d9f99d';
+  ctx.lineWidth = 2.2;
   buildFrontierPath(0);
   ctx.stroke();
 
   ctx.restore();
 }
 
-function renderCandyBridgeParapet(
+function renderIsoRopeFence(
   ctx: CanvasRenderingContext2D,
-  xStart: number,
-  xEnd: number,
-  yCenter: number,
-  drawPosts: boolean,
+  x0: number,
+  x1: number,
+  yBorder: number,
+  postHeight: number,
   laneSeed: number
 ): void {
-  const span = Math.max(20, xEnd - xStart);
+  const span = Math.max(40, x1 - x0);
+  const postSpacing = 66;
+  const count = Math.max(2, Math.floor(span / postSpacing));
+  const posts: { x: number; y: number }[] = [];
+  for (let i = 0; i <= count; i++) {
+    const px = x0 + (span * i) / count;
+    posts.push(battleToScreen(px, yBorder));
+  }
+
+  ctx.save();
+  // Drooping striped candy-cane ropes between adjacent posts
+  for (let i = 0; i < posts.length - 1; i++) {
+    const a = posts[i];
+    const b = posts[i + 1];
+    const midX = (a.x + b.x) * 0.5;
+    const midY = (a.y + b.y) * 0.5 + 5;
+    const rTop = -postHeight + 5.5;
+
+    // Dark ink rope border
+    ctx.strokeStyle = PALETTE.outlineInk;
+    ctx.lineWidth = 6.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y + rTop);
+    ctx.quadraticCurveTo(midX, midY + rTop, b.x, b.y + rTop);
+    ctx.stroke();
+
+    // Crisp icing white core rope
+    ctx.strokeStyle = '#fff5f8';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y + rTop);
+    ctx.quadraticCurveTo(midX, midY + rTop, b.x, b.y + rTop);
+    ctx.stroke();
+
+    // Strawberry candy stripes dashed along the sagging rope
+    ctx.strokeStyle = (i + laneSeed) % 2 === 0 ? '#ff5ca8' : '#ef4444';
+    ctx.lineWidth = 3.4;
+    ctx.setLineDash([6, 7]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y + rTop);
+    ctx.quadraticCurveTo(midX, midY + rTop, b.x, b.y + rTop);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Upright vertical wooden/wafer fence posts anchored cleanly on the sloped border
+  for (const p of posts) {
+    // Contact shadow ellipse
+    ctx.fillStyle = 'rgba(42, 18, 12, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(p.x + 2, p.y + 1, 5.5, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Vertical post
+    const postGrad = ctx.createLinearGradient(p.x - 3.5, 0, p.x + 3.5, 0);
+    postGrad.addColorStop(0, '#c88c52');
+    postGrad.addColorStop(0.55, '#9d6234');
+    postGrad.addColorStop(1, '#6d3e1e');
+    ctx.fillStyle = postGrad;
+    ctx.strokeStyle = PALETTE.outlineInk;
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.roundRect(p.x - 3.5, p.y - postHeight, 7, postHeight + 2, 2.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cream finial knob on top of post
+    ctx.fillStyle = '#fff5f8';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - postHeight, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderIsoCastleRampart(
+  ctx: CanvasRenderingContext2D,
+  battleLeft: number,
+  castleFrontX: number,
+  laneYs: readonly number[],
+  deckHalfH: number,
+  cliffH: number
+): void {
+  const topY = (laneYs[0] ?? BALANCE.HERO_Y) - deckHalfH / BATTLE_ISO.yScale - 14;
+  const botY = (laneYs[laneYs.length - 1] ?? BALANCE.HERO_Y) + deckHalfH / BATTLE_ISO.yScale + 20;
+  const wallOuterX = Math.min(battleLeft - 8, castleFrontX - 66);
+  const deckInnerX = castleFrontX;
+
+  const backOuter = battleToScreen(wallOuterX, topY);
+  const backInner = battleToScreen(deckInnerX, topY);
+  const frontInner = battleToScreen(deckInnerX, botY);
+  const frontOuter = battleToScreen(wallOuterX, botY);
+  const wallDrop = cliffH + 54;
+
   ctx.save();
 
-  // Cast shadow onto walkway below the divider parapet
-  ctx.fillStyle = 'rgba(59, 23, 50, 0.17)';
-  ctx.fillRect(xStart, yCenter + 4, span, 6.5);
-
-  // Wafer biscuit stone curb base
-  const curbGrad = ctx.createLinearGradient(0, yCenter - 1, 0, yCenter + 5.5);
-  curbGrad.addColorStop(0, '#f3be7c');
-  curbGrad.addColorStop(1, '#c5783d');
-  ctx.fillStyle = curbGrad;
-  ctx.strokeStyle = PALETTE.outlineInk;
-  ctx.lineWidth = 1.8;
+  // Golden biscuit angled top walkway deck along the castle rampart
   ctx.beginPath();
-  ctx.roundRect(xStart, yCenter - 1, span, 6.2, 2.5);
+  ctx.moveTo(backOuter.x, backOuter.y);
+  ctx.lineTo(backInner.x, backInner.y);
+  ctx.lineTo(frontInner.x, frontInner.y);
+  ctx.lineTo(frontOuter.x, frontOuter.y);
+  ctx.closePath();
+  const topGrad = ctx.createLinearGradient(backOuter.x, backOuter.y, frontInner.x, frontInner.y);
+  topGrad.addColorStop(0, '#f8d094');
+  topGrad.addColorStop(1, '#e6a866');
+  ctx.fillStyle = topGrad;
+  ctx.fill();
+  ctx.strokeStyle = PALETTE.outlineInk;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Angled biscuit brick seams on castle walkway
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(120, 53, 15, 0.28)';
+  ctx.lineWidth = 1.4;
+  for (let y = topY + 24; y < botY; y += 28) {
+    const a = battleToScreen(wallOuterX, y);
+    const b = battleToScreen(deckInnerX, y);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Right vertical brick wall rising off the bridge terraces
+  ctx.beginPath();
+  ctx.moveTo(backInner.x, backInner.y);
+  ctx.lineTo(frontInner.x, frontInner.y);
+  ctx.lineTo(frontInner.x, frontInner.y + wallDrop);
+  ctx.lineTo(backInner.x, backInner.y + wallDrop);
+  ctx.closePath();
+  const sideGrad = ctx.createLinearGradient(backInner.x, 0, frontInner.x, 0);
+  sideGrad.addColorStop(0, '#d89352');
+  sideGrad.addColorStop(1, '#a9622e');
+  ctx.fillStyle = sideGrad;
+  ctx.fill();
+  ctx.strokeStyle = PALETTE.outlineInk;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Front vertical tower face with the dark arched candy-pipe tunnel!
+  ctx.beginPath();
+  ctx.moveTo(frontOuter.x, frontOuter.y);
+  ctx.lineTo(frontInner.x, frontInner.y);
+  ctx.lineTo(frontInner.x, frontInner.y + wallDrop);
+  ctx.lineTo(frontOuter.x, frontOuter.y + wallDrop);
+  ctx.closePath();
+  const frontGrad = ctx.createLinearGradient(frontOuter.x, frontOuter.y, frontOuter.x, frontOuter.y + wallDrop);
+  frontGrad.addColorStop(0, '#e8a864');
+  frontGrad.addColorStop(1, '#a65c29');
+  ctx.fillStyle = frontGrad;
+  ctx.fill();
+  ctx.strokeStyle = PALETTE.outlineInk;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Recessed arched dark tunnel mouth feeding the candy factory below
+  const tunnelCx = (frontOuter.x + frontInner.x) * 0.5 + 8;
+  const tunnelBotY = frontInner.y + wallDrop - 4;
+  const tunnelW = 28;
+  const tunnelH = 44;
+  ctx.fillStyle = '#3b1c0e';
+  ctx.strokeStyle = PALETTE.outlineInk;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.roundRect(tunnelCx - tunnelW / 2, tunnelBotY - tunnelH, tunnelW, tunnelH, [14, 14, 2, 2]);
   ctx.fill();
   ctx.stroke();
 
-  // Swirled Pink & White Candy-Cane Handrail Bar
-  const railTop = yCenter - 6.8;
-  const railH = 5.6;
-  ctx.save();
+  // Warm interior rim highlight inside arch
+  ctx.strokeStyle = 'rgba(255, 214, 102, 0.35)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(xStart, railTop, span, railH, 2.8);
-  ctx.clip();
-
-  ctx.fillStyle = '#fff5f8';
-  ctx.fillRect(xStart, railTop, span, railH);
-
-  ctx.fillStyle = '#ff5ca8';
-  for (let sx = xStart - 12; sx < xEnd + 16; sx += 18) {
-    ctx.beginPath();
-    ctx.moveTo(sx, railTop);
-    ctx.lineTo(sx + 8, railTop);
-    ctx.lineTo(sx + 3, railTop + railH);
-    ctx.lineTo(sx - 5, railTop + railH);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
-  ctx.fillRect(xStart, railTop + 0.8, span, 1.5);
-  ctx.restore();
-
-  ctx.strokeStyle = PALETTE.outlineInk;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(xStart, railTop, span, railH, 2.8);
+  ctx.roundRect(tunnelCx - tunnelW / 2 + 3, tunnelBotY - tunnelH + 3, tunnelW - 6, tunnelH - 4, [11, 11, 0, 0]);
   ctx.stroke();
 
-  // Whipped-cream frosting clusters + jellybean studs along the bridge divider
-  const beanColors = ['#ff5ca8', '#45d9b8', '#ffd63b', '#a855f7'] as const;
-  let postIdx = 0;
-  for (let fx = xStart + 44; fx < xEnd - 24; fx += 88) {
-    ctx.fillStyle = PALETTE.icingWhite;
-    ctx.strokeStyle = PALETTE.outlineInk;
-    ctx.lineWidth = 1.6;
+  // Frosting battlements along the rear castle edge
+  ctx.fillStyle = PALETTE.icingWhite;
+  ctx.strokeStyle = PALETTE.outlineInk;
+  ctx.lineWidth = 1.9;
+  for (let i = 0; i < 4; i++) {
+    const t = i / 3.2;
+    const bx = backOuter.x + (backInner.x - backOuter.x) * t;
+    const by = backOuter.y + (backInner.y - backOuter.y) * t - 8;
     ctx.beginPath();
-    ctx.arc(fx - 7, yCenter - 5.5, 4.2, Math.PI * 0.9, Math.PI * 2.1);
-    ctx.arc(fx, yCenter - 7, 5.4, Math.PI * 0.95, Math.PI * 2.05);
-    ctx.arc(fx + 7, yCenter - 5.5, 4.2, Math.PI * 0.9, Math.PI * 2.1);
-    ctx.closePath();
+    ctx.roundRect(bx - 5, by, 13, 10, 4);
     ctx.fill();
     ctx.stroke();
-
-    const beanCol = beanColors[(postIdx + laneSeed) % beanColors.length];
-    ctx.fillStyle = beanCol;
-    ctx.beginPath();
-    ctx.ellipse(fx, yCenter - 6.8, 3, 2, 0.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    postIdx++;
-  }
-
-  if (drawPosts) {
-    for (const [px, finCol] of [
-      [xStart + 2, '#ff4f9a'],
-      [xEnd - 2, '#ffd63b'],
-    ] as const) {
-      ctx.fillStyle = '#f5c289';
-      ctx.strokeStyle = PALETTE.outlineInk;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.roundRect(px - 5, yCenter - 7, 10, 13, 3.5);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = PALETTE.icingWhite;
-      ctx.beginPath();
-      ctx.ellipse(px, yCenter - 7.5, 6.2, 3.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = finCol;
-      ctx.beginPath();
-      ctx.arc(px, yCenter - 11.5, 4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-      ctx.beginPath();
-      ctx.arc(px - 1.2, yCenter - 12.8, 1.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 
   ctx.restore();
-}
-
-function ensureBridgeCanopyCache(
-  canopyStart: number,
-  canopyEnd: number,
-  bridgeTop: number
-): StaticLayerCache | null {
-  if (typeof document === 'undefined') return null;
-  const startX = Math.floor(canopyStart) - 20;
-  const endX = Math.ceil(canopyEnd) + 20;
-  const width = Math.max(40, endX - startX);
-  const topY = bridgeTop - 26;
-  const height = 34;
-  const key = `${startX}:${width}:${bridgeTop}`;
-  if (bridgeCanopyCache && bridgeCanopyCache.key === key) {
-    return bridgeCanopyCache;
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const cctx = canvas.getContext('2d');
-  if (!cctx) return null;
-
-  cctx.translate(-startX, -topY);
-  for (let gx = canopyStart; gx <= canopyEnd; gx += 30) {
-    const idx = Math.round(gx / 30);
-    const r = 14 + ((Math.abs(idx) * 7) % 5);
-    const gy = bridgeTop - 3;
-    cctx.fillStyle = idx % 2 === 0 ? '#3f7c38' : '#589c48';
-    cctx.strokeStyle = '#254522';
-    cctx.lineWidth = 1.6;
-    cctx.beginPath();
-    cctx.arc(gx, gy, r, Math.PI, 0);
-    cctx.fill();
-    cctx.stroke();
-
-    cctx.fillStyle = 'rgba(217, 249, 157, 0.30)';
-    cctx.beginPath();
-    cctx.arc(gx - r * 0.22, gy - r * 0.45, r * 0.34, 0, Math.PI * 2);
-    cctx.fill();
-
-    if (Math.abs(idx) % 4 === 1) {
-      cctx.fillStyle = '#ffd6e7';
-      cctx.beginPath();
-      cctx.arc(gx + 3, gy - r * 0.55, 2.3, 0, Math.PI * 2);
-      cctx.fill();
-    }
-  }
-
-  bridgeCanopyCache = {
-    key,
-    canvas,
-    originX: startX,
-    originY: topY,
-    width,
-    height,
-  };
-  return bridgeCanopyCache;
-}
-
-function ensureBridgeStaticOverlayCache(
-  worldId: number,
-  laneCount: 1 | 2 | 3,
-  worldGroundColor: string,
-  left: number,
-  right: number,
-  railX: number,
-  roadStartX: number,
-  portalEntryX: number,
-  deckBottom: number
-): StaticLayerCache | null {
-  if (typeof document === 'undefined') return null;
-  const originX = Math.floor(left - 8);
-  const width = Math.max(120, Math.ceil(right - left + 16));
-  const bridgeTop = BALANCE.BATTLE_LANE_TOP;
-  const originY = bridgeTop - 22;
-  const height = BALANCE.BATTLE_LANE_BOTTOM + 10 - originY;
-  const key = `${worldId}:${laneCount}:${originX}:${width}:${Math.round(railX)}:${Math.round(portalEntryX)}`;
-  if (bridgeOverlayStaticCache && bridgeOverlayStaticCache.key === key) {
-    return bridgeOverlayStaticCache;
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const octx = canvas.getContext('2d');
-  if (!octx) return null;
-
-  octx.translate(-originX, -originY);
-
-  // Outer top candy-cane parapet + dynamic inner bridge balustrades (0, 1, or 2)
-  const { dividerYs } = getBridgeLaneLayouts(laneCount);
-  renderCandyBridgeParapet(octx, roadStartX, right - 12, bridgeTop - 1, false, 0);
-  const dividerStartX = railX + 12;
-  const dividerEndX = Math.max(dividerStartX + 40, portalEntryX - 4);
-  for (let di = 0; di < dividerYs.length; di++) {
-    renderCandyBridgeParapet(octx, dividerStartX, dividerEndX, dividerYs[di], true, di + 1);
-  }
-
-  // Lower bridge drop shadow + Wafer-Biscuit Lower Bridge Beam
-  octx.fillStyle = 'rgba(59, 23, 50, 0.22)';
-  octx.fillRect(left - 4, BALANCE.BATTLE_LANE_BOTTOM, right - left + 8, 7);
-
-  const bridgeTheme = WORLD_WORKSHOP_THEMES[worldId] ?? WORLD_WORKSHOP_THEMES[1];
-  const beamGrad = octx.createLinearGradient(0, deckBottom, 0, BALANCE.BATTLE_LANE_BOTTOM);
-  beamGrad.addColorStop(0, '#f3c184');
-  beamGrad.addColorStop(0.55, worldGroundColor);
-  beamGrad.addColorStop(1, bridgeTheme.cabinetBottom);
-  octx.fillStyle = beamGrad;
-  octx.strokeStyle = PALETTE.outlineInk;
-  octx.lineWidth = 2.4;
-  octx.fillRect(left - 4, deckBottom, right - left + 8, 14);
-  octx.beginPath();
-  octx.moveTo(left - 4, deckBottom);
-  octx.lineTo(right + 4, deckBottom);
-  octx.moveTo(left - 4, BALANCE.BATTLE_LANE_BOTTOM);
-  octx.lineTo(right + 4, BALANCE.BATTLE_LANE_BOTTOM);
-  octx.stroke();
-
-  octx.fillStyle = worldId > 1 ? bridgeTheme.bridgeBeamTop : PALETTE.icingWhite;
-  octx.globalAlpha = worldId > 1 ? 0.52 : 1;
-  octx.fillRect(left - 4, deckBottom + 1.5, right - left + 8, 3.5);
-  octx.globalAlpha = 1;
-  octx.strokeStyle = 'rgba(59, 23, 50, 0.22)';
-  octx.lineWidth = 1.2;
-  for (let rx = Math.floor(left / 26) * 26; rx < right; rx += 26) {
-    octx.beginPath();
-    octx.moveTo(rx, deckBottom + 6);
-    octx.lineTo(rx + 8, BALANCE.BATTLE_LANE_BOTTOM - 1);
-    octx.stroke();
-  }
-
-  // Static Candy Castle structure (curtain wall, keep bricks, battlements, cupola dome, trim, window, gate)
-  renderCandyCastleStatic(octx, left, railX - 6);
-
-  // Static Vertical Frosting Lane-Elevator Track (scaled to active lane span)
-  const activeLaneYs = getActiveLaneYs(laneCount);
-  const railTopY =
-    activeLaneYs.length > 1 ? activeLaneYs[0] : (activeLaneYs[0] ?? BALANCE.HERO_Y) - 12;
-  const railBottomY =
-    activeLaneYs.length > 1
-      ? activeLaneYs[activeLaneYs.length - 1]
-      : (activeLaneYs[0] ?? BALANCE.HERO_Y) + 12;
-
-  octx.strokeStyle = PALETTE.outlineInk;
-  octx.lineWidth = 6.5;
-  octx.lineCap = 'round';
-  octx.beginPath();
-  octx.moveTo(railX, railTopY);
-  octx.lineTo(railX, railBottomY);
-  octx.stroke();
-
-  octx.strokeStyle = PALETTE.icingWhite;
-  octx.lineWidth = 3.2;
-  octx.beginPath();
-  octx.moveTo(railX, railTopY);
-  octx.lineTo(railX, railBottomY);
-  octx.stroke();
-
-  bridgeOverlayStaticCache = {
-    key,
-    canvas,
-    originX,
-    originY,
-    width,
-    height,
-  };
-  return bridgeOverlayStaticCache;
 }
 
 export function renderTopBattleBridge(ctx: CanvasRenderingContext2D, view: SceneRenderView): void {
@@ -801,300 +852,158 @@ export function renderTopBattleBridge(ctx: CanvasRenderingContext2D, view: Scene
   const right = view.battleRight;
   const heroX = view.heroX;
   const railX = heroX - 28;
-  const roadStartX = railX - 6;
+  const roadStartX = railX - 18;
   const portalEntryX = view.enemySpawnX + 4;
-  const roadWidth = Math.max(40, right - roadStartX + 4);
-  const bridgeTop = BALANCE.BATTLE_LANE_TOP;
-  const deckBottom = BALANCE.BATTLE_LANE_BOTTOM - 14;
-  const deckHeight = deckBottom - bridgeTop;
+  const roadEndX = right + 28;
   const laneCount = getStageLaneCount(view.stage);
-  const { lanes } = getBridgeLaneLayouts(laneCount);
   const activeLaneYs = getActiveLaneYs(laneCount);
+  const metrics = getIsoLaneTerraceMetrics(laneCount);
+  const deckHalfLogicY = metrics.deckHalfH / BATTLE_ISO.yScale;
+  const activeLaneIdx = view.heroManualLane ?? nearestLaneIndex(view.heroTargetY, activeLaneYs);
+  const themeOrder =
+    laneCount === 1
+      ? [1]
+      : laneCount === 2
+        ? [0, 2]
+        : laneCount === 3
+          ? [0, 1, 2]
+          : laneCount === 4
+            ? [0, 3, 1, 2]
+            : [0, 3, 1, 2, 4];
+  const fencePostH = laneCount >= 5 ? 16 : laneCount === 4 ? 18 : 21;
 
   ctx.save();
 
-  // 0. Cached garden foliage canopy seated cleanly behind the top parapet
-  const canopyStart = Math.max(left + 44, railX - 2);
-  const canopyEnd = right - 40;
-  const canopyCache = ensureBridgeCanopyCache(canopyStart, canopyEnd, bridgeTop);
-  if (canopyCache) {
-    ctx.drawImage(canopyCache.canvas, canopyCache.originX, canopyCache.originY);
-  }
-
-  // 1. Full-span cached dynamic candy mosaic & wafer deck
-  const deckCache = ensureBridgeDeckCache(
-    view.world.id,
-    laneCount,
-    view.world.groundColor,
-    roadStartX,
-    roadWidth,
-    portalEntryX,
-    bridgeTop,
-    deckHeight
+  // 1. Deep earthy hillside cliff descending from front terrace cleanly to the factory rim
+  const frontLaneY = activeLaneYs[activeLaneYs.length - 1] ?? BALANCE.HERO_Y;
+  renderIsoUnderCliff(
+    ctx,
+    roadStartX - 26,
+    roadEndX,
+    frontLaneY + deckHalfLogicY,
+    BALANCE.CHAMBER_TOP - 28,
+    view.world.id
   );
-  if (deckCache) {
-    ctx.drawImage(
-      deckCache.canvas,
-      deckCache.originX,
-      bridgeTop,
-      deckCache.width,
-      deckCache.height
-    );
-  } else {
-    ctx.fillStyle = '#f6d198';
-    ctx.fillRect(roadStartX, bridgeTop, roadWidth, deckHeight);
-  }
 
-  // Active hero lane spotlight tint (illuminates the candy deck beneath any creeping veggie turf)
-  const activeLaneIdx = view.heroManualLane ?? nearestLaneIndex(view.heroTargetY, activeLaneYs);
-  const activeLaneLayout = lanes[activeLaneIdx] ?? lanes[0];
-  if (view.screenState === 'playing' && activeLaneLayout && laneCount > 1) {
-    ctx.fillStyle = view.heroManualLane !== null ? 'rgba(255, 79, 154, 0.13)' : 'rgba(255, 214, 59, 0.10)';
-    ctx.fillRect(roadStartX, activeLaneLayout.top + 1, roadWidth, activeLaneLayout.h - 2);
-  }
+  // 2. Render each lane terrace BACK-TO-FRONT (painter's algorithm for crisp 3D stacking!)
+  for (let li = 0; li < activeLaneYs.length; li++) {
+    const laneCenterY = activeLaneYs[li];
+    const yBack = laneCenterY - deckHalfLogicY;
+    const yFront = laneCenterY + deckHalfLogicY;
 
-  // 2. Organic creeping enemy vegetation covering each walkway as veggies advance left
-  for (let li = 0; li < lanes.length; li++) {
-    const lane = lanes[li];
-    renderCreepingEnemyTurf(
+    // Back candy-cane rope fence on lane 0 (rear hillside edge)
+    if (li === 0) {
+      renderIsoRopeFence(ctx, roadStartX, roadEndX - 10, yBack + 2, fencePostH + 1, 0);
+    }
+
+    // Sloped pastel candy tile road surface
+    renderIsoLaneDeck(
       ctx,
       li,
-      lane.top,
-      lane.h,
-      heroX + 32,
+      themeOrder[li] ?? 1,
+      roadStartX - 12,
+      roadEndX,
+      yBack,
+      yFront,
+      view.world.id,
+      view.world.groundColor
+    );
+
+    // Active hero lane spotlight tint projected cleanly onto the exact tilted quad
+    if (view.screenState === 'playing' && li === activeLaneIdx && laneCount > 1) {
+      ctx.save();
+      isoQuadPath(ctx, roadStartX - 6, roadEndX, yBack + 1, yFront - 1);
+      ctx.fillStyle =
+        view.heroManualLane !== null ? 'rgba(255, 79, 154, 0.14)' : 'rgba(255, 214, 59, 0.12)';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Creeping enemy grass turf clipped to the angled road deck
+    renderIsoCreepingTurf(
+      ctx,
+      li,
+      roadStartX,
+      roadEndX,
+      yBack,
+      yFront,
+      heroX + 34,
       portalEntryX,
       view.laneTaintFrontX[li] ?? portalEntryX,
       view.screenState
     );
+
+    // 3D vertical dirt/wafer cliff face underneath every terrace edge
+    renderIsoLaneCliffFace(
+      ctx,
+      roadStartX - 12,
+      roadEndX,
+      yFront,
+      li < activeLaneYs.length - 1 ? metrics.cliffH + 1.5 : 22,
+      li,
+      view.world.id
+    );
+
+    // Candy-cane rope fence along the front edge separating lanes
+    if (li < activeLaneYs.length - 1) {
+      renderIsoRopeFence(ctx, roadStartX + 4, portalEntryX - 14, yFront - 2, fencePostH, li + 1);
+    }
   }
 
-  // 3. Cached static parapets, lower wafer beam, static castle masonry, and elevator rail
-  const overlayStatic = ensureBridgeStaticOverlayCache(
-    view.world.id,
-    laneCount,
-    view.world.groundColor,
-    left,
-    right,
-    railX,
-    roadStartX,
-    portalEntryX,
-    deckBottom
-  );
-  if (overlayStatic) {
-    ctx.drawImage(overlayStatic.canvas, overlayStatic.originX, overlayStatic.originY);
-  }
-
+  // 3. Angled left biscuit castle rampart + arched tunnel + dynamic thermometer/crest
+  renderIsoCastleRampart(ctx, left, railX - 6, activeLaneYs, metrics.deckHalfH, metrics.cliffH);
   renderCandyCastleDynamic(ctx, left, railX - 6, view);
+
+  // 4. Right emerald veggie portal standing upright on the elevated right terrace
   renderVeggiePortal(ctx, right, view);
 
-  // Live elevator lane stops + manual return progress ring
+  // 5. Projected lane elevator rail + live lane stop dots + countdown ring
+  const railTopPt = battleToScreen(railX, activeLaneYs[0] ?? BALANCE.HERO_Y);
+  const railBotPt = battleToScreen(railX, activeLaneYs[activeLaneYs.length - 1] ?? BALANCE.HERO_Y);
+  ctx.strokeStyle = PALETTE.outlineInk;
+  ctx.lineWidth = 6.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(railTopPt.x, railTopPt.y);
+  ctx.lineTo(railBotPt.x, railBotPt.y);
+  ctx.stroke();
+
+  ctx.strokeStyle = PALETTE.icingWhite;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(railTopPt.x, railTopPt.y);
+  ctx.lineTo(railBotPt.x, railBotPt.y);
+  ctx.stroke();
+
   for (let li = 0; li < activeLaneYs.length; li++) {
-    const ly = activeLaneYs[li];
+    const pt = battleToScreen(railX, activeLaneYs[li]);
     const isSelected = li === activeLaneIdx;
-    ctx.fillStyle = isSelected ? (view.heroManualLane !== null ? PALETTE.strawberryAccent : PALETTE.goldHighlight) : PALETTE.icingWhite;
+    ctx.fillStyle = isSelected
+      ? view.heroManualLane !== null
+        ? PALETTE.strawberryAccent
+        : PALETTE.goldHighlight
+      : PALETTE.icingWhite;
     ctx.strokeStyle = PALETTE.outlineInk;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(railX, ly, isSelected ? 6.5 : 4.5, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, isSelected ? 6.5 : 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    if (isSelected && view.heroManualLane !== null && view.heroManualReturnTimer > 0) {
-      const pct = Math.max(0, Math.min(1, view.heroManualReturnTimer / BALANCE.HERO_MANUAL_RETURN_DELAY_SEC));
+    if (
+      isSelected &&
+      view.heroManualLane !== null &&
+      view.heroManualReturnTimer > 0 &&
+      view.heroManualReturnMaxSec > 0
+    ) {
+      const pct = Math.max(0, Math.min(1, view.heroManualReturnTimer / view.heroManualReturnMaxSec));
       ctx.strokeStyle = PALETTE.goldHighlight;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(railX, ly, 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+      ctx.arc(pt.x, pt.y, 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
       ctx.stroke();
     }
   }
-
-  ctx.restore();
-}
-
-function renderCandyCastleStatic(
-  ctx: CanvasRenderingContext2D,
-  battleLeft: number,
-  castleFrontX: number
-): void {
-  const keepLeft = Math.max(battleLeft + 2, castleFrontX - 44);
-  const keepW = Math.max(30, castleFrontX - keepLeft);
-  const bridgeTop = BALANCE.BATTLE_LANE_TOP;
-  const deckBottom = BALANCE.BATTLE_LANE_BOTTOM - 14;
-  const keepH = deckBottom - bridgeTop;
-
-  ctx.save();
-
-  // Soft cast shadow from castle keep onto the candy lanes
-  const castGrad = ctx.createLinearGradient(castleFrontX, 0, castleFrontX + 16, 0);
-  castGrad.addColorStop(0, 'rgba(59, 23, 50, 0.18)');
-  castGrad.addColorStop(1, 'rgba(59, 23, 50, 0)');
-  ctx.fillStyle = castGrad;
-  ctx.fillRect(castleFrontX, bridgeTop + 2, 16, keepH - 2);
-
-  // Extended biscuit-and-frosting castle curtain wall on wide screens
-  if (keepLeft > battleLeft + 2) {
-    const wallStart = battleLeft - 4;
-    const wallW = keepLeft - wallStart + 2;
-    const wallGrad = ctx.createLinearGradient(wallStart, bridgeTop, wallStart, deckBottom);
-    wallGrad.addColorStop(0, '#f5c289');
-    wallGrad.addColorStop(1, '#d99352');
-    ctx.fillStyle = wallGrad;
-    ctx.strokeStyle = PALETTE.outlineInk;
-    ctx.lineWidth = 2.2;
-    ctx.fillRect(wallStart, bridgeTop + 12, wallW, keepH - 12);
-    ctx.strokeRect(wallStart, bridgeTop + 12, wallW, keepH - 12);
-
-    ctx.fillStyle = PALETTE.icingWhite;
-    for (let bx = wallStart + 6; bx < keepLeft - 14; bx += 24) {
-      ctx.beginPath();
-      ctx.roundRect(bx, bridgeTop + 2, 15, 11, 4);
-      ctx.fill();
-      ctx.stroke();
-    }
-    for (let wx = wallStart + 18; wx < keepLeft - 24; wx += 54) {
-      ctx.fillStyle = '#5c331c';
-      ctx.beginPath();
-      ctx.roundRect(wx, bridgeTop + 42, 18, 28, 9);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255, 214, 102, 0.72)';
-      ctx.beginPath();
-      ctx.roundRect(wx + 3, bridgeTop + 45, 12, 22, 6);
-      ctx.fill();
-    }
-  }
-
-  // Main Candy Castle Gatehouse Keep with warm 3D side shading
-  const keepGrad = ctx.createLinearGradient(keepLeft, 0, castleFrontX, 0);
-  keepGrad.addColorStop(0, '#f4be82');
-  keepGrad.addColorStop(0.6, '#e8a864');
-  keepGrad.addColorStop(1, '#c87e42');
-  ctx.fillStyle = keepGrad;
-  ctx.strokeStyle = PALETTE.outlineInk;
-  ctx.lineWidth = 2.3;
-  ctx.beginPath();
-  ctx.roundRect(keepLeft, bridgeTop, keepW, keepH, [6, 6, 0, 0]);
-  ctx.fill();
-  ctx.stroke();
-
-  // Wafer horizontal & staggered vertical brick texture inside keep
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(keepLeft + 2, bridgeTop + 2, keepW - 4, keepH - 4, 4);
-  ctx.clip();
-  ctx.strokeStyle = 'rgba(120, 53, 15, 0.22)';
-  ctx.lineWidth = 1.2;
-  let row = 0;
-  for (let y = bridgeTop + 16; y < deckBottom; y += 16) {
-    ctx.beginPath();
-    ctx.moveTo(keepLeft, y);
-    ctx.lineTo(castleFrontX, y);
-    ctx.stroke();
-    const vx = keepLeft + (row % 2 === 0 ? 14 : 24);
-    if (vx < castleFrontX - 8) {
-      ctx.beginPath();
-      ctx.moveTo(vx, y - 16);
-      ctx.lineTo(vx, y);
-      ctx.stroke();
-    }
-    row++;
-  }
-  ctx.restore();
-
-  // Shadow directly under frosting battlements
-  ctx.fillStyle = 'rgba(59, 23, 50, 0.18)';
-  ctx.fillRect(keepLeft + 2, bridgeTop + 2, keepW - 8, 5);
-
-  // Whipped cream frosting eaves & battlements along top of keep
-  ctx.fillStyle = PALETTE.icingWhite;
-  ctx.strokeStyle = PALETTE.outlineInk;
-  ctx.lineWidth = 1.9;
-  const battStep = (keepW - 6) / 3;
-  for (let i = 0; i < 3; i++) {
-    const mx = keepLeft + 2 + i * battStep;
-    ctx.beginPath();
-    ctx.roundRect(mx, bridgeTop - 7, Math.max(7, battStep - 2), 9.5, 3.5);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Pink strawberry cupola dome + specular highlight
-  const turretCx = keepLeft + keepW * 0.44;
-  ctx.fillStyle = PALETTE.strawberryAccent;
-  ctx.beginPath();
-  ctx.moveTo(turretCx - 11, bridgeTop - 5);
-  ctx.quadraticCurveTo(turretCx, bridgeTop - 17, turretCx + 11, bridgeTop - 5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-  ctx.beginPath();
-  ctx.arc(turretCx - 3, bridgeTop - 9, 2.4, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Candy-cane flanking tower trim on right edge of castle
-  const trimW = 7;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.roundRect(castleFrontX - trimW, bridgeTop + 4, trimW, keepH - 6, 3.5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(castleFrontX - trimW, bridgeTop + 4, trimW, keepH - 6, 3.5);
-  ctx.clip();
-  ctx.fillStyle = '#ff4f9a';
-  for (let sy = bridgeTop + 8; sy < deckBottom; sy += 15) {
-    ctx.fillRect(castleFrontX - trimW, sy, trimW, 6);
-  }
-  ctx.restore();
-
-  // Warm sugar-crystal rose window
-  const towerCenterX = keepLeft + (keepW - trimW) * 0.5;
-  ctx.fillStyle = PALETTE.goldHighlight;
-  ctx.beginPath();
-  ctx.arc(towerCenterX, bridgeTop + 34, 7.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#ff85b3';
-  ctx.beginPath();
-  ctx.arc(towerCenterX, bridgeTop + 34, 4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = PALETTE.icingWhite;
-  ctx.beginPath();
-  ctx.arc(towerCenterX - 1.3, bridgeTop + 32.5, 1.4, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Recessed chocolate castle gate arch + warm hearth glow
-  const gateW = Math.min(19, Math.max(13, keepW - trimW - 7));
-  const gateX = towerCenterX - gateW / 2;
-  ctx.fillStyle = '#472512';
-  ctx.beginPath();
-  ctx.roundRect(gateX, deckBottom - 58, gateW, 58, [gateW * 0.5, gateW * 0.5, 0, 0]);
-  ctx.fill();
-  ctx.stroke();
-
-  const doorGlow = ctx.createRadialGradient(
-    towerCenterX,
-    deckBottom - 26,
-    1,
-    towerCenterX,
-    deckBottom - 26,
-    gateW * 0.65
-  );
-  doorGlow.addColorStop(0, 'rgba(255, 200, 87, 0.55)');
-  doorGlow.addColorStop(1, 'rgba(255, 200, 87, 0)');
-  ctx.fillStyle = doorGlow;
-  ctx.beginPath();
-  ctx.roundRect(gateX + 2, deckBottom - 54, gateW - 4, 52, [gateW * 0.4, gateW * 0.4, 0, 0]);
-  ctx.fill();
-
-  ctx.fillStyle = PALETTE.goldHighlight;
-  ctx.beginPath();
-  ctx.arc(gateX + gateW * 0.72, deckBottom - 24, 2.4, 0, Math.PI * 2);
-  ctx.fill();
 
   ctx.restore();
 }
@@ -1314,136 +1223,103 @@ function renderCandyCastleDynamic(
 
 function renderVeggiePortal(
   ctx: CanvasRenderingContext2D,
-  battleRight: number,
+  _battleRight: number,
   view: SceneRenderView
 ): void {
-  const portalW = 38;
-  const portalLeft = battleRight - portalW;
-  const bridgeTop = BALANCE.BATTLE_LANE_TOP;
-  const deckBottom = BALANCE.BATTLE_LANE_BOTTOM - 14;
-  const portalH = deckBottom - bridgeTop;
-  const cx = portalLeft + portalW / 2;
-  const cy = bridgeTop + portalH / 2;
+  const portalX = view.enemySpawnX + 18;
+  const centerPt = battleToScreen(portalX, BALANCE.HERO_Y);
+  const cx = centerPt.x;
+  const cy = centerPt.y;
+  const portalH = 166;
+  const portalW = 54;
   const isPortalObjective = view.screenState === 'playing' && view.stage.objectiveKind === 'seal_portal';
+  const pulse = 0.88 + Math.sin(view.simTime * 4) * 0.12;
 
   ctx.save();
 
-  // Soft spore & ground shadow extending onto right end of lanes
-  const pShadow = ctx.createLinearGradient(portalLeft - 18, 0, portalLeft + 4, 0);
-  pShadow.addColorStop(0, 'rgba(20, 40, 12, 0)');
-  pShadow.addColorStop(1, 'rgba(20, 40, 12, 0.24)');
-  ctx.fillStyle = pShadow;
-  ctx.fillRect(portalLeft - 18, bridgeTop + 2, 22, portalH - 2);
-
-  // Dark-bark & thorny vine portal pillars framing enemy spawn
-  const barkGrad = ctx.createLinearGradient(portalLeft + 3, 0, battleRight, 0);
-  barkGrad.addColorStop(0, view.portalHitFlash > 0 ? '#fce7f3' : '#57402a');
-  barkGrad.addColorStop(0.55, view.portalHitFlash > 0 ? '#fce7f3' : '#3f2e1e');
-  barkGrad.addColorStop(1, '#261b11');
-  ctx.fillStyle = barkGrad;
-  ctx.strokeStyle = isPortalObjective ? '#a3e635' : '#1b2410';
-  ctx.lineWidth = isPortalObjective ? 2.8 : 2.4;
+  // Soft green ground glow ellipse on the angled terrace right under the portal
+  ctx.fillStyle = isPortalObjective ? 'rgba(244, 114, 182, 0.25)' : 'rgba(132, 204, 22, 0.28)';
   ctx.beginPath();
-  ctx.roundRect(portalLeft + 3, bridgeTop - 4, portalW - 3, portalH + 4, [10, 4, 0, 0]);
+  ctx.ellipse(cx - 4, cy + portalH * 0.44, 34 * pulse, 12, -0.15, 0, Math.PI * 2);
   ctx.fill();
-  ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(24, 16, 8, 0.45)';
-  ctx.lineWidth = 1.4;
-  for (let by = bridgeTop + 24; by < deckBottom - 24; by += 36) {
-    ctx.beginPath();
-    ctx.moveTo(portalLeft + 5, by);
-    ctx.quadraticCurveTo(portalLeft + 10, by + 6, portalLeft + 6, by + 13);
-    ctx.stroke();
-  }
+  // Outer swirling emerald energy rings
+  ctx.fillStyle = view.portalHitFlash > 0
+    ? 'rgba(255, 255, 255, 0.72)'
+    : isPortalObjective
+      ? 'rgba(168, 85, 247, 0.34)'
+      : 'rgba(163, 230, 53, 0.32)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, (portalW * 0.62) * pulse, (portalH * 0.54) * pulse, 0, 0, Math.PI * 2);
+  ctx.fill();
 
-  // Swirling bitter-emerald spore portal interior
-  const pulse = 0.85 + Math.sin(view.simTime * 4) * 0.15;
-  const vortexGrad = ctx.createRadialGradient(cx + 1, cy, 2, cx + 1, cy, portalH * 0.46);
+  const vortexGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, portalH * 0.48);
   if (view.portalHitFlash > 0) {
     vortexGrad.addColorStop(0, PALETTE.icingWhite);
     vortexGrad.addColorStop(1, PALETTE.strawberryAccent);
   } else if (isPortalObjective) {
-    vortexGrad.addColorStop(0, '#f472b6');
-    vortexGrad.addColorStop(0.55, '#6b21a8');
-    vortexGrad.addColorStop(1, '#1e1b4b');
+    vortexGrad.addColorStop(0, '#fdf2f8');
+    vortexGrad.addColorStop(0.45, '#ec4899');
+    vortexGrad.addColorStop(1, '#581c87');
   } else {
-    vortexGrad.addColorStop(0, '#bef264');
-    vortexGrad.addColorStop(0.45, '#15803d');
+    vortexGrad.addColorStop(0, '#fef9c3');
+    vortexGrad.addColorStop(0.38, '#a3e635');
+    vortexGrad.addColorStop(0.75, '#16a34a');
     vortexGrad.addColorStop(1, '#052e16');
   }
   ctx.fillStyle = vortexGrad;
-  ctx.strokeStyle = '#1b2410';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = isPortalObjective ? '#fbcfe8' : '#dcfce7';
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.roundRect(portalLeft + 8, bridgeTop + 10, portalW - 12, portalH - 14, 10);
+  ctx.ellipse(cx, cy, portalW * 0.48, portalH * 0.48, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = isPortalObjective
-    ? `rgba(255, 214, 59, ${0.32 * pulse})`
-    : `rgba(190, 242, 100, ${0.34 * pulse})`;
-  ctx.beginPath();
-  ctx.ellipse(cx + 1, cy, 8.5 * pulse, portalH * 0.32, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = isPortalObjective ? PALETTE.goldHighlight : '#d9f99d';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.ellipse(cx + 1, cy, 6.2, portalH * 0.25, 0, view.simTime * 2.2, view.simTime * 2.2 + Math.PI * 1.25);
-  ctx.stroke();
-
-  ctx.strokeStyle = isPortalObjective ? '#ff85b3' : '#4ade80';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.ellipse(cx + 1, cy, 3.6, portalH * 0.14, 0, -view.simTime * 2.8, -view.simTime * 2.8 + Math.PI * 1.1);
-  ctx.stroke();
-
-  ctx.fillStyle = isPortalObjective ? PALETTE.goldHighlight : '#bef264';
-  for (let si = 0; si < 3; si++) {
-    const phase = (view.simTime * 0.9 + si * 0.34) % 1;
-    const sx = portalLeft + 6 - phase * 14;
-    const sy = cy + Math.sin(view.simTime * 3 + si * 2.1) * 56 + (si - 1) * 28;
-    ctx.globalAlpha = (1 - phase) * 0.75;
+  // Concentric spinning spiral arcs inside the glowing oval portal
+  for (let ring = 0; ring < 3; ring++) {
+    const rScale = 0.78 - ring * 0.22;
+    const dir = ring % 2 === 0 ? 1 : -1;
+    ctx.strokeStyle = ring === 0 ? '#fef9c3' : ring === 1 ? '#86efac' : '#ffffff';
+    ctx.lineWidth = 2.4 - ring * 0.4;
     ctx.beginPath();
-    ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+    ctx.ellipse(
+      cx,
+      cy,
+      portalW * 0.42 * rScale,
+      portalH * 0.42 * rScale,
+      0,
+      view.simTime * (2.1 + ring * 0.5) * dir,
+      view.simTime * (2.1 + ring * 0.5) * dir + Math.PI * 1.25
+    );
+    ctx.stroke();
+  }
+
+  // Drifting spore sparks exiting left into the battle lane
+  ctx.fillStyle = isPortalObjective ? PALETTE.goldHighlight : '#bef264';
+  for (let si = 0; si < 4; si++) {
+    const phase = (view.simTime * 0.85 + si * 0.25) % 1;
+    const sx = cx - 10 - phase * 26;
+    const sy = cy + Math.sin(view.simTime * 3.4 + si * 1.9) * 44;
+    ctx.globalAlpha = (1 - phase) * 0.85;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 
-  ctx.strokeStyle = '#1b2410';
-  ctx.lineWidth = 2;
-  for (const [ox, oy, r, col] of [
-    [-9, -4, 8.5, '#365314'],
-    [13, -4, 8.5, '#365314'],
-    [2, -8, 10.8, '#4d7c0f'],
-  ] as const) {
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.arc(cx + ox, bridgeTop + oy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  ctx.fillStyle = isPortalObjective ? PALETTE.goldHighlight : '#bef264';
-  ctx.beginPath();
-  ctx.arc(cx + 2, bridgeTop - 8, 4.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
   if (isPortalObjective && view.portalMaxHp > 0) {
     const hpNorm = Math.max(0, Math.min(1, view.portalHp / view.portalMaxHp));
-    const bw = 32;
-    const bx = cx - bw / 2 + 1;
-    const by = deckBottom - 11;
+    const bw = 42;
+    const bx = cx - bw / 2;
+    const by = cy + portalH * 0.46 + 6;
     ctx.fillStyle = 'rgba(20, 10, 20, 0.85)';
     ctx.beginPath();
-    ctx.roundRect(bx, by, bw, 6, 3);
+    ctx.roundRect(bx, by, bw, 7, 3.5);
     ctx.fill();
     ctx.fillStyle = hpNorm > 0.4 ? '#a3e635' : '#ff4f9a';
     if (hpNorm > 0) {
       ctx.beginPath();
-      ctx.roundRect(bx + 1, by + 1, Math.max(3, (bw - 2) * hpNorm), 4, 2);
+      ctx.roundRect(bx + 1, by + 1, Math.max(3, (bw - 2) * hpNorm), 5, 2.5);
       ctx.fill();
     }
   }
@@ -1477,13 +1353,15 @@ export function renderDangerLine(ctx: CanvasRenderingContext2D, view: SceneRende
   const danger = view.enemies.some((e) => e.active && !e.dying && e.x <= dangerX + 26);
   if (!danger) return;
   const pulse = 0.35 + 0.45 * Math.abs(Math.sin(view.simTime * 8));
+  const pTop = battleToScreen(dangerX, BALANCE.BATTLE_LANE_TOP + 6);
+  const pBot = battleToScreen(dangerX, BALANCE.BATTLE_LANE_BOTTOM - 16);
   ctx.save();
   ctx.strokeStyle = `rgba(255, 52, 92, ${pulse})`;
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2.8;
   ctx.setLineDash([7, 6]);
   ctx.beginPath();
-  ctx.moveTo(dangerX, BALANCE.BATTLE_LANE_TOP + 6);
-  ctx.lineTo(dangerX, BALANCE.BATTLE_LANE_BOTTOM - 16);
+  ctx.moveTo(pTop.x, pTop.y);
+  ctx.lineTo(pBot.x, pBot.y);
   ctx.stroke();
   ctx.restore();
 }
@@ -1608,37 +1486,36 @@ export function renderOnboardingVisualGuide(
     const curLane = nearestLaneIndex(guide.heroY, laneYs);
     const targetLane = laneYs.length > 1 ? (curLane === 0 ? 1 : 0) : 0;
     const targetY = laneYs[targetLane] ?? guide.heroY;
-    const tapX = guide.heroX + 122;
+    const tapPt = battleToScreen(guide.heroX + 122, targetY);
 
     if (laneYs.length > 1) {
       ctx.strokeStyle = 'rgba(255, 214, 59, 0.78)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.roundRect(guide.heroX + 36, targetY - 40, 220, 80, 14);
+      isoQuadPath(ctx, guide.heroX + 36, guide.heroX + 256, targetY - 40, targetY + 40);
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    drawTouchCursorCircle(ctx, tapX, targetY, pulse, '#ffd63b');
+    drawTouchCursorCircle(ctx, tapPt.x, tapPt.y, pulse, '#ffd63b');
     drawGuideTag(
       ctx,
-      tapX + 8,
-      targetY - 28,
+      tapPt.x + 8,
+      tapPt.y - 28,
       guide.heroControlMode === 'manual' ? 'Toque: mover ou atirar' : 'Toque na faixa p/ mover',
       '#ffd63b'
     );
   } else if (guide.step === 'explore_modes') {
-    // Highlight Jujuba herself with tap ripple
+    const heroPt = battleToScreen(guide.heroX, guide.heroY);
     ctx.strokeStyle = 'rgba(255, 79, 154, 0.88)';
     ctx.lineWidth = 2.8;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
-    ctx.arc(guide.heroX, guide.heroY, 44, 0, Math.PI * 2);
+    ctx.arc(heroPt.x, heroPt.y, 44, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    drawTouchCursorCircle(ctx, guide.heroX + 6, guide.heroY + 6, pulse, '#ff4f9a');
-    drawGuideTag(ctx, Math.max(guide.battleLeft + 88, guide.heroX + 56), guide.heroY - 48, 'Toque na Jujuba: Auto / Assist. / Manual', '#ff4f9a');
+    drawTouchCursorCircle(ctx, heroPt.x + 6, heroPt.y + 6, pulse, '#ff4f9a');
+    drawGuideTag(ctx, Math.max(guide.battleLeft + 88, heroPt.x + 56), heroPt.y - 48, 'Toque na Jujuba: Auto / Assist. / Manual', '#ff4f9a');
   } else if (guide.step === 'two_finger_gestures') {
     // Two-finger drag animation in chamber for Cannon Auto/Manual
     const centerX = 310 + sway * 48;
@@ -1706,20 +1583,23 @@ export function renderBattleSpeechBubble(
   const laneYs = getActiveLaneYs(getStageLaneCount(sceneView.stage));
   const defaultEnemyY = laneYs[0] ?? BALANCE.HERO_Y;
 
-  let targetX = sceneView.enemySpawnX - 44;
-  let targetTopY = defaultEnemyY - 26;
+  const defaultEnemyPt = battleToScreen(sceneView.enemySpawnX - 44, defaultEnemyY);
+  let targetX = defaultEnemyPt.x;
+  let targetTopY = defaultEnemyPt.y - 26;
 
   if (isHero) {
-    targetX = heroX + 14;
-    targetTopY = heroY - 38;
+    const heroPt = battleToScreen(heroX, heroY);
+    targetX = heroPt.x + 14;
+    targetTopY = heroPt.y - 38;
   } else if (speech.speaker.startsWith('boss_')) {
     const boss = activeEnemies.find((e) => e.kind === 'boss');
     if (boss) {
-      targetX = Math.min(sceneView.battleRight - 24, boss.x);
-      targetTopY = boss.y - boss.radius - 10;
+      const bossPt = battleToScreen(boss.x, boss.y);
+      targetX = Math.min(sceneView.battleRight - 24, bossPt.x);
+      targetTopY = bossPt.y - boss.radius - 10;
     } else {
-      targetX = sceneView.enemySpawnX - 48;
-      targetTopY = defaultEnemyY - 38;
+      targetX = defaultEnemyPt.x - 4;
+      targetTopY = defaultEnemyPt.y - 38;
     }
   } else {
     const sameKind = activeEnemies.filter((e) => e.kind === speech.speaker);
@@ -1737,8 +1617,9 @@ export function renderBattleSpeechBubble(
           }
         }
       }
-      targetX = Math.max(heroX + 46, Math.min(sceneView.battleRight - 24, chosen.x));
-      targetTopY = chosen.y - chosen.radius - 8;
+      const chosenPt = battleToScreen(chosen.x, chosen.y);
+      targetX = Math.max(heroX + 46, Math.min(sceneView.battleRight - 24, chosenPt.x));
+      targetTopY = chosenPt.y - chosen.radius - 8;
     }
   }
 

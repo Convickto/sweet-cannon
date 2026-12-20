@@ -1,16 +1,21 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Castle,
+  ChevronLeft,
+  ChevronRight,
   Crown,
   Flame,
   Gift,
+  Home,
   Lock,
   Play,
   Shield,
   Sparkles,
   Star,
   Target,
+  X,
 } from 'lucide-react';
+import globalMapArchipelago from '../assets/images/global_map_archipelago_1797767119120.jpg';
 import { BALANCE } from '../game/balance';
 import { ENEMIES, STAGES, WORLD_MASTERY_REWARDS, WORLDS } from '../game/catalog';
 import {
@@ -20,16 +25,13 @@ import {
   getReadyStarMilestones,
   getWorldStarsSum,
 } from '../game/progression';
-import { getStageById, getStageStarTargets } from '../game/rules';
+import { getStageById, getStageLaneCount, getStageStarTargets } from '../game/rules';
 import type {
   DifficultyMode,
   SaveProgressData,
-  StageDefinition,
   StageObjectiveKind,
-  WorldDefinition,
 } from '../game/types';
 import { CandyCloseButton } from './CandyFrameDecorations';
-import { CandyModalShell } from './CandyModalShell';
 import { EnemyVectorIcon } from './EnemyVectorIcon';
 import { STAGE_BY_ORDER, STAGES_BY_WORLD } from './modalHelpers';
 
@@ -44,6 +46,15 @@ interface WorldMapModalProps {
   onClaimWorldMastery: (worldId: number) => void;
   onClose: () => void;
 }
+
+const WORLD_ISLAND_COORDS: Record<number, { xPct: number; yPct: number }> = {
+  1: { xPct: 20, yPct: 25 },
+  2: { xPct: 50.5, yPct: 16.5 },
+  3: { xPct: 80.5, yPct: 26 },
+  4: { xPct: 20.5, yPct: 72 },
+  5: { xPct: 50.5, yPct: 76.5 },
+  6: { xPct: 80.5, yPct: 71 },
+};
 
 const OBJECTIVE_ICONS: Record<StageObjectiveKind, React.FC<{ className?: string }>> = {
   protect_castle: Shield,
@@ -62,7 +73,7 @@ const OBJECTIVE_BADGE_LABELS: Record<StageObjectiveKind, string> = {
 };
 
 const DIFFICULTY_OPTIONS: readonly { id: DifficultyMode; label: string }[] = [
-  { id: 'sweet', label: 'Doce' },
+  { id: 'sweet', label: 'Doce 1×' },
   { id: 'bitter', label: 'Amargo ×1.35' },
   { id: 'acidic', label: 'Ácido ×1.75' },
   { id: 'nightmare', label: 'Pesadelo ×2.25' },
@@ -71,144 +82,6 @@ const DIFFICULTY_OPTIONS: readonly { id: DifficultyMode; label: string }[] = [
 const DIFFICULTY_KEYS: readonly DifficultyMode[] = ['sweet', 'bitter', 'acidic', 'nightmare'];
 const MAX_CAMPAIGN_STARS = STAGES.length * 3;
 const STAR_INDICES = [1, 2, 3] as const;
-
-const WorldTabButton: React.FC<{
-  world: WorldDefinition;
-  worldUnlocked: boolean;
-  worldStarsSum: number;
-  selected: boolean;
-  colorblind: boolean;
-  onSelectWorld: (worldId: number) => void;
-}> = React.memo(({ world, worldUnlocked, worldStarsSum, selected, colorblind, onSelectWorld }) => (
-  <button
-    type="button"
-    role="tab"
-    aria-selected={selected}
-    data-testid={`world-tab-${world.id}`}
-    onClick={() => onSelectWorld(world.id)}
-    className={`flex flex-col items-center justify-center px-1.5 py-2 rounded-xl text-center transition-all cursor-pointer min-w-0 ${
-      selected
-        ? 'candy-btn-pink'
-        : worldUnlocked
-          ? 'candy-btn-cream'
-          : 'candy-btn-locked opacity-80'
-    }`}
-  >
-    <div className="flex items-center gap-1 font-candy text-xs sm:text-sm leading-none">
-      <EnemyVectorIcon
-        kind="boss"
-        bossWorldId={world.id}
-        size={22}
-        locked={!worldUnlocked}
-        colorblind={colorblind}
-      />
-      {!worldUnlocked && <Lock className="w-3 h-3 shrink-0" />}
-      <span>M{world.id}</span>
-    </div>
-    <span className="text-[10px] font-display font-bold truncate w-full mt-0.5 opacity-95 hidden sm:block">
-      {world.name.split(' ')[0]}
-    </span>
-    <span className="text-[10px] font-candy-num opacity-90 mt-0.5">★ {worldStarsSum}/9</span>
-  </button>
-));
-WorldTabButton.displayName = 'WorldTabButton';
-
-const StageNodePin: React.FC<{
-  stage: StageDefinition;
-  worldId: number;
-  unlocked: boolean;
-  stars: number;
-  selected: boolean;
-  colorblind: boolean;
-  onSelect: (stageId: string) => void;
-}> = React.memo(({ stage, worldId, unlocked, stars, selected, colorblind, onSelect }) => {
-  const clampedXPct = Math.max(18, Math.min(79, stage.mapNodePos.xPct));
-
-  return (
-    <button
-      type="button"
-      data-testid={`stage-node-${stage.id}`}
-      aria-label={`Fase ${stage.id}: ${stage.name}${stage.isBossStage ? ' (Chefe)' : ''}${
-        !unlocked ? ' (Bloqueada)' : ''
-      }`}
-      onClick={() => onSelect(stage.id)}
-      style={{
-        left: `${clampedXPct}%`,
-        top: `${stage.mapNodePos.yPct}%`,
-      }}
-      className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group cursor-pointer focus:outline-none ${
-        selected ? 'scale-105' : 'hover:scale-105'
-      } transition-transform`}
-    >
-      <div className="relative">
-        {stage.isBossStage && (
-          <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[#ffd63b] border-2 border-[#3b1912] rounded-lg px-1 py-0.5 shadow-sm">
-            <Crown className="w-3.5 h-3.5 text-[#3b1912]" />
-          </div>
-        )}
-        <div
-          className={`w-12 h-12 sm:w-15 sm:h-15 rounded-2xl border-3 border-[#3b1912] flex flex-col items-center justify-center font-candy shadow-[0_4px_0_#3b1912] ${
-            selected
-              ? 'bg-gradient-to-b from-[#ff74b8] to-[#dc1f77] text-white ring-4 ring-[#ffe76b]'
-              : unlocked
-                ? stage.isBossStage
-                  ? 'bg-[#ffe4e6] text-[#3b1912]'
-                  : 'bg-gradient-to-b from-[#ffe76b] to-[#f59e0b] text-[#3b1912]'
-                : 'bg-[#e7d6e2] text-[#4c3446]'
-          }`}
-        >
-          <span className="text-xs sm:text-base leading-none tabular-nums inline-flex items-center gap-0.5">
-            {!unlocked && <Lock className="w-3 h-3 shrink-0" />}
-            {stage.id}
-          </span>
-          <span className="text-[8.5px] sm:text-[9px] font-display font-extrabold uppercase tracking-wider opacity-90 mt-0.5">
-            {stage.isBossStage ? 'Chefe' : `${stage.wavesCount} Ondas`}
-          </span>
-        </div>
-      </div>
-
-      <div
-        className={`mt-1.5 px-1.5 sm:px-2 py-1 rounded-xl border-2 border-[#3b1912] shadow-sm text-center max-w-[112px] sm:max-w-[154px] ${
-          selected ? 'bg-[#3b1912] text-white' : 'bg-[#fff8ee]/95 text-[#3b1912]'
-        }`}
-      >
-        <div className="text-[9.5px] sm:text-[11px] font-display font-extrabold leading-tight truncate">
-          {stage.name}
-        </div>
-        <div className="flex items-center justify-center gap-1 mt-0.5">
-          <div className="flex items-center gap-0.5" aria-label={`${stars} de 3 estrelas`}>
-            {STAR_INDICES.map((s) => (
-              <Star
-                key={s}
-                className={`w-2.5 h-2.5 sm:w-3 sm:h-3 ${
-                  s <= stars
-                    ? 'fill-[#f59e0b] text-[#f59e0b]'
-                    : selected
-                      ? 'text-pink-200/35'
-                      : 'text-[#cbb6c5]'
-                }`}
-              />
-            ))}
-          </div>
-          <div className="flex items-center -space-x-1" aria-hidden="true">
-            {stage.enemyKinds.slice(0, 3).map((ek) => (
-              <EnemyVectorIcon key={ek} kind={ek} size={15} colorblind={colorblind} />
-            ))}
-            {stage.isBossStage && (
-              <EnemyVectorIcon
-                kind="boss"
-                bossWorldId={worldId}
-                size={16}
-                colorblind={colorblind}
-              />
-            )}
-          </div>
-        </div>
-      </div>
-    </button>
-  );
-});
-StageNodePin.displayName = 'StageNodePin';
 
 export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   save,
@@ -221,6 +94,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   onClaimWorldMastery,
   onClose,
 }) => {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [mapFailed, setMapFailed] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
   const activeStage = useMemo(() => getStageById(selectedStageId), [selectedStageId]);
   const activeWorld = useMemo(
     () => WORLDS.find((w) => w.id === activeStage.worldId) ?? WORLDS[0],
@@ -258,28 +137,46 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   );
   const ObjectiveIcon = OBJECTIVE_ICONS[activeStage.objectiveKind];
   const bestStageScore = save.stageBestScores?.[activeStage.id] ?? 0;
+  const stageLanes = getStageLaneCount(activeStage);
 
-  const trailPath = useMemo(() => {
-    const p1 = worldStages[0]?.mapNodePos ?? { xPct: 18, yPct: 68 };
-    const p2 = worldStages[1]?.mapNodePos ?? { xPct: 50, yPct: 34 };
-    const p3 = worldStages[2]?.mapNodePos ?? { xPct: 82, yPct: 58 };
-    return `M ${p1.xPct} ${p1.yPct * 0.64} Q ${(p1.xPct + p2.xPct) / 2} ${Math.min(p1.yPct, p2.yPct) * 0.45} ${p2.xPct} ${p2.yPct * 0.64} T ${p3.xPct} ${p3.yPct * 0.64}`;
-  }, [worldStages]);
+  const updateScrollArrows = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 12);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 12);
+  }, []);
 
-  const worldTabStats = useMemo(
-    () =>
-      WORLDS.map((w) => {
-        const list = STAGES_BY_WORLD.get(w.id) ?? [];
-        return {
-          world: w,
-          unlocked: (list[0]?.order ?? 1) <= highestOrder,
-          starsSum: list.reduce((acc, st) => acc + (save.stageStars?.[st.id] ?? 0), 0),
-        };
-      }),
-    [highestOrder, save.stageStars]
-  );
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const center = () => {
+      el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) * 0.5);
+      updateScrollArrows();
+    };
+    const rafId = window.requestAnimationFrame(center);
+    window.addEventListener('resize', updateScrollArrows);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', updateScrollArrows);
+    };
+  }, [updateScrollArrows]);
 
-  const handleSelectWorld = useCallback(
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (drawerOpen) {
+        setDrawerOpen(false);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [drawerOpen, onClose]);
+
+  const handleOpenWorld = useCallback(
     (worldId: number) => {
       const stagesInWorld = STAGES_BY_WORLD.get(worldId) ?? [];
       if (stagesInWorld.length === 0) return;
@@ -289,291 +186,380 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           ? unlockedInWorld[unlockedInWorld.length - 1]
           : stagesInWorld[0];
       onSelectStage(target.id);
+      setDrawerOpen(true);
     },
     [highestOrder, onSelectStage]
   );
 
   return (
-    <CandyModalShell
-      ariaLabel="Mapa de Mundos e Missões"
-      testId="modal-worlds"
-      maxWidthClass="max-w-5xl"
-      paddingClass="p-2 sm:p-4"
-      surface="wafer"
-      frosting="strawberry"
-      onClose={onClose}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Mapa Global dos 6 Mundos"
+      data-testid="modal-worlds"
+      className="fixed inset-0 z-30 flex flex-col bg-[#1b6e78] overflow-hidden"
     >
-      <div className="overflow-y-auto overflow-x-hidden px-3.5 pt-7 pb-4 sm:px-6 sm:pt-8 sm:pb-6">
-        {/* Modal Header */}
-        <div className="flex flex-wrap items-start sm:items-center justify-between gap-3 mb-4">
-          <div className="bakery-biscuit-plaque px-4 py-2 rounded-2xl min-w-0">
-            <h2 className="font-candy text-xl sm:text-3xl leading-tight text-[#3b1912]">
-              Mapa de Mundos & Missões
-            </h2>
-            <p className="text-xs sm:text-sm font-display font-bold text-[#5c2c1d]">
-              Escolha a fase, conheça os inimigos e cumpra o objetivo primário
-            </p>
-          </div>
-          <div className="flex items-center gap-2 ml-auto shrink-0">
-            <div
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bakery-cocoa-pill font-candy text-xs sm:text-sm text-[#ffe76b] tabular-nums"
-              aria-label={`Estrelas da campanha: ${totalCampaignStars} de ${MAX_CAMPAIGN_STARS}`}
-            >
-              <Star className="w-4 h-4 fill-[#ffe76b] text-[#ffe76b]" />
-              <span>
-                {totalCampaignStars}/{MAX_CAMPAIGN_STARS}
-              </span>
-            </div>
-            <CandyCloseButton onClick={onClose} ariaLabel="Fechar mapa" />
-          </div>
-        </div>
-
-        {/* World Selector Strip + Difficulty Toggle */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 mb-4">
-          <div
-            className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2 flex-1"
-            role="tablist"
-            aria-label="Mundos"
-          >
-            {worldTabStats.map(({ world, unlocked, starsSum }) => (
-              <WorldTabButton
-                key={world.id}
-                world={world}
-                worldUnlocked={unlocked}
-                worldStarsSum={starsSum}
-                selected={world.id === activeWorld.id}
-                colorblind={save.settings.colorblindMode}
-                onSelectWorld={handleSelectWorld}
-              />
-            ))}
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:inline-flex items-center gap-1 p-1.5 bakery-cocoa-pill rounded-2xl shrink-0">
-            {DIFFICULTY_OPTIONS.map(({ id, label }) => {
-              const cfg = BALANCE.DIFFICULTY[id];
-              const active = mode === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  data-testid={`worldmap-difficulty-${id}`}
-                  onClick={() => onSelectMode(id)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-candy transition-all cursor-pointer whitespace-nowrap ${
-                    active ? 'text-white border border-[#ffe76b] shadow-sm' : 'text-[#f5d5b8] hover:bg-white/10'
-                  }`}
-                  style={active ? { backgroundColor: cfg.badgeColor } : undefined}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Star Milestones & 72-Challenge Mastery Strip */}
+      {/* Fullscreen Pannable Archipelago Canvas */}
+      <div
+        ref={scrollRef}
+        onScroll={updateScrollArrows}
+        className="relative flex-1 w-full overflow-x-auto overflow-y-hidden touch-pan-x select-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <div
-          data-testid="worldmap-milestones-bar"
-          className="mb-4 rounded-2xl candy-wafer-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+          className="relative h-full mx-auto"
+          style={{ width: 'max(100vw, calc(100dvh * 1.68))', minWidth: '100%' }}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[#ffd63b] border-2 border-[#4a2216] flex items-center justify-center shrink-0">
-              <Gift className="w-4.5 h-4.5 text-[#3b1912]" />
-            </div>
-            <div className="text-xs leading-snug min-w-0 font-display">
-              {readyMilestone ? (
-                <span className="font-extrabold text-[#92400e]">
-                  Baú {readyMilestone.starsRequired}★ desbloqueado: {readyMilestone.title}! (+
-                  {readyMilestone.rewardCoins} Moedas · +{readyMilestone.rewardCrystals}{' '}
-                  {readyMilestone.rewardCrystals === 1 ? 'Cristal' : 'Cristais'})
-                </span>
-              ) : nextMilestone ? (
-                <span className="font-bold text-[#5c2c1d]">
-                  Próximo Baú de Estrelas:{' '}
-                  <strong className="tabular-nums text-[#3b1912]">
-                    {totalCampaignStars}/{nextMilestone.starsRequired}★
-                  </strong>{' '}
-                  — {nextMilestone.title} (+{nextMilestone.rewardCrystals}{' '}
-                  {nextMilestone.rewardCrystals === 1 ? 'Cristal' : 'Cristais'})
-                </span>
-              ) : (
-                <span className="font-extrabold text-[#166534]">
-                  Todos os Baús de Estrelas conquistados ({totalCampaignStars}/54★)!
-                </span>
-              )}
-            </div>
-          </div>
+          {!mapFailed ? (
+            <img
+              src={globalMapArchipelago}
+              alt="Mapa Global de Sweet Cannon"
+              referrerPolicy="no-referrer"
+              draggable={false}
+              onError={() => setMapFailed(true)}
+              className="absolute inset-0 w-full h-full object-fill pointer-events-none"
+            />
+          ) : (
+            <div className="absolute inset-0 bg-gradient-to-b from-[#3ec2c9] to-[#166d79]" />
+          )}
 
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
-            <span className="text-[11px] font-candy-num text-[#3b1912] bg-[#fff7ea] px-2.5 py-1 rounded-xl border-2 border-[#c88141]">
-              Desafios: {challengesCleared}/72
-            </span>
-            {readyMilestone && (
+          {/* Subtle top/bottom contrast gradients */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-[#170907]/55 to-transparent pointer-events-none"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#170907]/55 to-transparent pointer-events-none"
+          />
+
+          {/* Central Town Island Shortcut */}
+          <button
+            type="button"
+            data-testid="map-return-town-btn"
+            onClick={onClose}
+            style={{ left: '50%', top: '49%' }}
+            className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1 cursor-pointer group focus:outline-none hover:scale-105 active:scale-95 transition-transform"
+          >
+            <div className="px-3 py-1.5 rounded-2xl candy-btn-gold flex items-center gap-1.5 font-candy text-xs sm:text-sm shadow-[0_4px_0_#3b1912]">
+              <Home className="w-4 h-4 shrink-0" />
+              <span>Cidade</span>
+            </div>
+          </button>
+
+          {/* 6 World Biome Island Cards */}
+          {WORLDS.map((w) => {
+            const list = STAGES_BY_WORLD.get(w.id) ?? [];
+            const unlocked = (list[0]?.order ?? 1) <= highestOrder;
+            const starsSum = getWorldStarsSum(save, w.id);
+            const coords = WORLD_ISLAND_COORDS[w.id] ?? { xPct: 50, yPct: 50 };
+            const isSelected = w.id === activeWorld.id;
+            const masteryReady = canClaimWorldMastery(save, w.id);
+
+            return (
               <button
+                key={w.id}
                 type="button"
-                data-testid="claim-star-milestone-btn"
-                onClick={() => onClaimStarMilestone(readyMilestone.id)}
-                className="candy-btn-gold px-3.5 py-1.5 rounded-xl font-candy text-xs cursor-pointer whitespace-nowrap"
+                data-testid={`world-tab-${w.id}`}
+                onClick={() => handleOpenWorld(w.id)}
+                style={{ left: `${coords.xPct}%`, top: `${coords.yPct}%` }}
+                className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 w-[148px] sm:w-[186px] rounded-2xl p-2 flex flex-col items-center gap-1 cursor-pointer transition-all hover:scale-105 active:scale-95 ${
+                  !unlocked
+                    ? 'bg-[#3b3340]/90 border-[3px] border-[#261f29] text-[#e7d6e2] shadow-[0_5px_0_#1e1721]'
+                    : isSelected
+                      ? 'bg-gradient-to-b from-[#fffdf4] to-[#ffe6b0] border-[3px] border-[#ff4f9a] ring-3 ring-[#ffe76b] shadow-[0_6px_0_#3b1912]'
+                      : 'bakery-parchment-sheet shadow-[0_5px_0_#3b1912]'
+                }`}
               >
-                Resgatar Baú {readyMilestone.starsRequired}★
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Main 2-Column Interactive Map + Stage Briefing */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          {/* LEFT: Biome Stage Trail Map */}
-          <div className="lg:col-span-7 flex flex-col justify-between bakery-parchment-sheet rounded-3xl overflow-hidden">
-            <div
-              className="relative flex-1 w-full min-h-[290px] sm:min-h-[400px] overflow-hidden border-b-3 border-[#4a2216]"
-              style={{
-                background: `linear-gradient(180deg, ${activeWorld.skyTop} 0%, ${activeWorld.skyBottom} 74%, ${activeWorld.groundColor} 100%)`,
-              }}
-            >
-              <svg
-                viewBox="0 0 100 64"
-                preserveAspectRatio="none"
-                className="absolute inset-0 w-full h-full pointer-events-none"
-                aria-hidden="true"
-              >
-                <circle cx="16" cy="11" r="6" fill={activeWorld.cloudColor} opacity="0.55" />
-                <circle cx="22" cy="12" r="4.5" fill={activeWorld.cloudColor} opacity="0.55" />
-                <circle cx="72" cy="10" r="6.5" fill={activeWorld.cloudColor} opacity="0.5" />
-                <circle cx="78" cy="11.5" r="4.5" fill={activeWorld.cloudColor} opacity="0.5" />
-
-                <polygon points="8,52 13,34 18,52" fill={activeWorld.crystalColor} opacity="0.28" />
-                <polygon points="85,54 91,31 97,54" fill={activeWorld.crystalColor} opacity="0.32" />
-
-                <path
-                  d="M 0 50 Q 25 43 50 49 T 100 47 L 100 64 L 0 64 Z"
-                  fill={activeWorld.groundColor}
-                  opacity="0.88"
-                />
-                <path
-                  d="M 0 54 Q 32 49 64 55 T 100 52"
-                  fill="none"
-                  stroke={activeWorld.syrupColor}
-                  strokeWidth="2.2"
-                  opacity="0.45"
-                />
-
-                <path d={trailPath} fill="none" stroke="#3b1912" strokeWidth="4.4" strokeLinecap="round" />
-                <path
-                  d={trailPath}
-                  fill="none"
-                  stroke="#f5c06d"
-                  strokeWidth="2.8"
-                  strokeLinecap="round"
-                  strokeDasharray="3 2.5"
-                />
-              </svg>
-
-              <div className="relative z-10 inline-flex items-center gap-2 m-3 px-3 py-1.5 rounded-xl bakery-cocoa-pill text-white">
-                <span className="font-candy text-xs sm:text-sm text-[#ff88c0]">
-                  Mundo {activeWorld.id}
-                </span>
-                <span aria-hidden="true" className="text-[#c88141]">
-                  ·
-                </span>
-                <span className="font-candy text-xs sm:text-sm text-[#fff8ee]">
-                  {activeWorld.name}
-                </span>
-              </div>
-
-              {worldStages.map((st) => (
-                <StageNodePin
-                  key={st.id}
-                  stage={st}
-                  worldId={activeWorld.id}
-                  unlocked={st.order <= highestOrder}
-                  stars={save.stageStars?.[st.id] ?? 0}
-                  selected={st.id === activeStage.id}
-                  colorblind={save.settings.colorblindMode}
-                  onSelect={onSelectStage}
-                />
-              ))}
-            </div>
-
-            <div className="p-3 sm:p-4 bg-[#faebd6] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#5c2c1d]">
-              <p className="font-display font-semibold leading-snug">{activeWorld.subtitle}</p>
-              <div className="flex flex-wrap items-center gap-2 shrink-0 font-bold text-[#3b1912] tabular-nums">
-                {worldMasteryReady && worldMasteryDef ? (
-                  <button
-                    type="button"
-                    data-testid="claim-world-mastery-btn"
-                    onClick={() => onClaimWorldMastery(activeWorld.id)}
-                    className="candy-btn-gold px-3 py-1 rounded-xl text-xs font-candy cursor-pointer whitespace-nowrap"
-                  >
-                    Resgatar Maestria 9★ (+{worldMasteryDef.rewardCoins}M · +
-                    {worldMasteryDef.rewardCrystals}C)
-                  </button>
-                ) : worldMasteryClaimed ? (
-                  <span className="px-2.5 py-0.5 rounded-lg bg-[#dcfce7] text-[#166534] border border-[#16a34a]">
-                    Maestria 9★ Resgatada
-                  </span>
-                ) : (
-                  <span className="font-candy-num">
-                    Maestria M{activeWorld.id}: {activeWorldStars}/9★
+                {masteryReady && (
+                  <span className="absolute -top-2.5 -right-2 px-1.5 py-0.5 rounded-lg bg-[#ffd63b] border-2 border-[#3b1912] font-candy text-[9.5px] text-[#3b1912] animate-float">
+                    9★ Baú!
                   </span>
                 )}
-              </div>
+
+                <div
+                  className={`w-full px-2 py-0.5 rounded-lg font-candy text-[10px] sm:text-[11px] leading-tight text-center ${
+                    unlocked ? 'bg-[#5e2c1d] text-[#ffe76b]' : 'bg-[#251f29] text-[#c7b9ce]'
+                  }`}
+                >
+                  M{w.id} · {w.name}
+                </div>
+
+                <div className="relative flex items-center justify-center my-0.5">
+                  <EnemyVectorIcon
+                    kind="boss"
+                    bossWorldId={w.id}
+                    size={40}
+                    locked={!unlocked}
+                    colorblind={save.settings.colorblindMode}
+                  />
+                  {!unlocked && (
+                    <span className="absolute inset-0 flex items-center justify-center">
+                      <Lock className="w-5 h-5 text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.85)]" />
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-center gap-1 font-candy-num text-[11px]">
+                  <Star
+                    className={`w-3.5 h-3.5 ${
+                      starsSum >= 9
+                        ? 'fill-[#f59e0b] text-[#f59e0b]'
+                        : unlocked
+                          ? 'fill-[#fbbf24] text-[#d97706]'
+                          : 'text-[#8b7a94]'
+                    }`}
+                  />
+                  <span className={unlocked ? 'text-[#3b1912]' : 'text-[#d8cbdf]'}>
+                    {starsSum}/9
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Edge pan arrows on narrow viewports */}
+      {canScrollLeft && (
+        <button
+          type="button"
+          aria-label="Mover mapa para a esquerda"
+          onClick={() => scrollRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
+          className="fixed left-2 top-1/2 -translate-y-1/2 z-35 w-9 h-9 rounded-full bakery-cocoa-pill text-[#ffe76b] flex items-center justify-center cursor-pointer"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+      )}
+      {canScrollRight && (
+        <button
+          type="button"
+          aria-label="Mover mapa para a direita"
+          onClick={() => scrollRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+          className="fixed right-2 top-1/2 -translate-y-1/2 z-35 w-9 h-9 rounded-full bakery-cocoa-pill text-[#ffe76b] flex items-center justify-center cursor-pointer"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      )}
+
+      {/* Top Floating Bar */}
+      <header className="fixed top-0 inset-x-0 z-40 flex flex-wrap items-center justify-between gap-2 px-2.5 pt-[max(8px,env(safe-area-inset-top))] sm:px-5 sm:pt-3 pointer-events-none">
+        <div className="bakery-biscuit-plaque px-3.5 py-1.5 rounded-2xl pointer-events-auto">
+          <h2 className="font-candy text-base sm:text-2xl leading-none text-[#3b1912]">
+            Mapa Global
+          </h2>
+          <p className="text-[10px] sm:text-xs font-display font-bold text-[#5c2c1d] mt-0.5 hidden sm:block">
+            Toque em uma ilha para escolher a fase · Desafios {challengesCleared}/72
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 ml-auto pointer-events-auto">
+          {/* Star Chest Chip */}
+          {readyMilestone ? (
+            <button
+              type="button"
+              data-testid="claim-star-milestone-btn"
+              onClick={() => onClaimStarMilestone(readyMilestone.id)}
+              className="candy-btn-gold px-3 py-1.5 rounded-xl font-candy text-xs flex items-center gap-1.5 cursor-pointer animate-float"
+            >
+              <Gift className="w-4 h-4 shrink-0" />
+              <span>Abrir Baú {readyMilestone.starsRequired}★</span>
+            </button>
+          ) : nextMilestone ? (
+            <div
+              data-testid="worldmap-milestones-bar"
+              className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl candy-wafer-card text-xs font-display font-bold text-[#3b1912]"
+            >
+              <Gift className="w-4 h-4 text-[#d97706] shrink-0" />
+              <span>
+                Próximo Baú: <strong>{totalCampaignStars}/{nextMilestone.starsRequired}★</strong>
+              </span>
             </div>
+          ) : null}
+
+          <div
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bakery-cocoa-pill font-candy text-xs sm:text-sm text-[#ffe76b] tabular-nums"
+            aria-label={`Estrelas da campanha: ${totalCampaignStars} de ${MAX_CAMPAIGN_STARS}`}
+          >
+            <Star className="w-4 h-4 fill-[#ffe76b] text-[#ffe76b]" />
+            <span>
+              {totalCampaignStars}/{MAX_CAMPAIGN_STARS}
+            </span>
           </div>
+          <CandyCloseButton onClick={onClose} ariaLabel="Fechar mapa" />
+        </div>
+      </header>
 
-          {/* RIGHT: Selected Stage Mission Briefing, Enemies & Boss */}
-          <div className="lg:col-span-5 flex flex-col justify-between gap-3 bakery-parchment-sheet rounded-3xl p-4 sm:p-5">
-            <div className="space-y-3">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-xs font-candy uppercase tracking-wider text-[#dc1f77]">
-                    Fase {activeStage.id} · {OBJECTIVE_BADGE_LABELS[activeStage.objectiveKind]}
-                  </span>
-                  <span className="text-xs font-candy-num text-[#5c2c1d]">
+      {/* Bottom Floating Difficulty Selector (Platform Badge Safe) */}
+      <div className="fixed bottom-0 inset-x-0 z-40 flex justify-center px-2.5 platform-safe-bottom pointer-events-none">
+        <div className="pointer-events-auto grid grid-cols-4 gap-1 p-1.5 bakery-cocoa-pill rounded-2xl max-w-xl w-full shadow-[0_6px_20px_rgba(23,9,7,0.45)]">
+          {DIFFICULTY_OPTIONS.map(({ id, label }) => {
+            const cfg = BALANCE.DIFFICULTY[id];
+            const active = mode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                data-testid={`worldmap-difficulty-${id}`}
+                onClick={() => onSelectMode(id)}
+                className={`px-1.5 sm:px-2.5 py-1.5 rounded-xl font-candy transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center sm:justify-center sm:gap-1 leading-tight whitespace-nowrap ${
+                  active ? 'text-white border border-[#ffe76b] shadow-sm' : 'text-[#f5d5b8] hover:bg-white/10'
+                }`}
+                style={active ? { backgroundColor: cfg.badgeColor } : undefined}
+              >
+                <span className="text-[10.5px] sm:text-xs">{cfg.shortLabel}</span>
+                <span className="text-[9.5px] sm:text-[11px] opacity-90 tabular-nums">
+                  {id === 'sweet' ? '1×' : label.split(' ').slice(1).join(' ')}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Stage Selection Drawer when an Island is clicked */}
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#180705]/65 p-2 sm:p-4 platform-safe-bottom"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDrawerOpen(false);
+          }}
+        >
+          <div
+            data-testid="world-stage-drawer"
+            className="w-full max-w-2xl max-h-[calc(100dvh-28px-var(--platform-badge-inset))] bakery-parchment-sheet rounded-3xl overflow-hidden flex flex-col candy-modal-frame"
+          >
+            {/* Drawer Header */}
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#faebd6] border-b-2 border-[#c88141] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <EnemyVectorIcon
+                  kind="boss"
+                  bossWorldId={activeWorld.id}
+                  size={40}
+                  locked={activeWorldStars === 0 && (worldStages[0]?.order ?? 1) > highestOrder}
+                  colorblind={save.settings.colorblindMode}
+                />
+                <div className="min-w-0">
+                  <div className="font-candy text-base sm:text-xl text-[#3b1912] truncate">
+                    Mundo {activeWorld.id} · {activeWorld.name}
+                  </div>
+                  <div className="text-[11px] font-display font-bold text-[#6c3f31] truncate">
+                    {activeWorld.subtitle} · {activeWorldStars}/9★
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar painel do mundo"
+                onClick={() => setDrawerOpen(false)}
+                className="p-2 rounded-xl candy-btn-cream cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 space-y-3">
+              {/* World Mastery 9-star bar */}
+              {worldMasteryReady && worldMasteryDef ? (
+                <button
+                  type="button"
+                  data-testid="claim-world-mastery-btn"
+                  onClick={() => onClaimWorldMastery(activeWorld.id)}
+                  className="w-full candy-btn-gold py-2 px-3 rounded-xl font-candy text-xs sm:text-sm cursor-pointer"
+                >
+                  Resgatar Maestria 9★ (+{worldMasteryDef.rewardCoins} Moedas · +
+                  {worldMasteryDef.rewardCrystals} Cristais)
+                </button>
+              ) : worldMasteryClaimed ? (
+                <div className="text-center text-xs font-candy text-[#166534] bg-[#dcfce7] border border-[#16a34a] py-1.5 rounded-xl">
+                  Maestria 9★ deste mundo já foi resgatada!
+                </div>
+              ) : null}
+
+              {/* 3 Stage Selector Strip */}
+              <div className="grid grid-cols-3 gap-2">
+                {worldStages.map((st) => {
+                  const unlocked = st.order <= highestOrder;
+                  const stars = save.stageStars?.[st.id] ?? 0;
+                  const selected = st.id === activeStage.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      data-testid={`stage-node-${st.id}`}
+                      onClick={() => onSelectStage(st.id)}
+                      className={`p-2 rounded-2xl border-2 flex flex-col items-center gap-0.5 cursor-pointer transition-all ${
+                        selected
+                          ? 'candy-btn-pink'
+                          : unlocked
+                            ? 'candy-btn-cream'
+                            : 'candy-btn-locked opacity-85'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1 font-candy text-xs sm:text-sm">
+                        {!unlocked && <Lock className="w-3 h-3" />}
+                        {st.isBossStage && <Crown className="w-3.5 h-3.5 text-[#ffd63b]" />}
+                        <span>{st.id}</span>
+                      </div>
+                      <span className="text-[10px] font-display font-bold truncate w-full text-center opacity-95">
+                        {st.name}
+                      </span>
+                      <div className="flex items-center gap-0.5 mt-0.5">
+                        {STAR_INDICES.map((s) => (
+                          <Star
+                            key={s}
+                            className={`w-3 h-3 ${
+                              s <= stars
+                                ? 'fill-[#ffd63b] text-[#d97706]'
+                                : selected
+                                  ? 'text-white/40'
+                                  : 'text-[#c8b299]'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Selected Stage Briefing */}
+              <div className="rounded-2xl candy-wafer-card p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-8 h-8 rounded-xl candy-btn-pink flex items-center justify-center shrink-0">
+                      <ObjectiveIcon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-candy uppercase tracking-wider text-[#dc1f77]">
+                        {OBJECTIVE_BADGE_LABELS[activeStage.objectiveKind]} · {stageLanes} {stageLanes === 1 ? 'Pista' : 'Pistas'}
+                      </div>
+                      <div className="font-candy text-sm sm:text-base text-[#3b1912] truncate">
+                        {activeStage.objectiveTitle}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right text-[11px] font-candy-num text-[#5c2c1d]">
                     Recorde: {bestStageScore}
-                  </span>
+                  </div>
                 </div>
-                <h3 className="font-candy text-xl sm:text-2xl text-[#3b1912] leading-tight">
-                  {activeStage.name}
-                </h3>
-                <p className="text-xs sm:text-sm font-display font-medium text-[#6c3f31] mt-0.5">
-                  {activeStage.subtitle}
+
+                <p className="text-xs font-display font-medium text-[#5c2c1d]">
+                  {activeStage.objectiveDescription}
                 </p>
-              </div>
 
-              {/* Primary Objective Card */}
-              <div className="rounded-2xl candy-wafer-card p-3">
-                <div className="flex items-start gap-2.5">
-                  <div className="w-9 h-9 rounded-xl candy-btn-pink flex items-center justify-center shrink-0">
-                    <ObjectiveIcon className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-display font-extrabold uppercase tracking-wider text-[#be185d]">
-                      Objetivo Primário
-                    </div>
-                    <div className="font-candy text-sm sm:text-base text-[#3b1912]">
-                      {activeStage.objectiveTitle}
-                    </div>
-                    <p className="text-xs text-[#5c2c1d] mt-0.5 leading-snug font-display font-medium">
-                      {activeStage.objectiveDescription}
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-2.5 pt-2 border-t border-[#c88141]/30 flex items-center gap-1.5 text-[11px] font-display font-bold text-[#6c3f31]">
-                  <Castle className="w-3.5 h-3.5 text-[#dc1f77] shrink-0" />
-                  <span>
-                    Defesa dupla: defenda o Herói e o Castelo de Açúcar ({activeStage.castleMaxHp}{' '}
-                    integridade).
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-display font-bold text-[#6c3f31]">
+                  <span className="inline-flex items-center gap-1">
+                    <Castle className="w-3.5 h-3.5 text-[#dc1f77]" />
+                    Castelo {activeStage.castleMaxHp} HP
                   </span>
+                  <span>·</span>
+                  <span>{activeStage.wavesCount} Ondas</span>
+                  <span>·</span>
+                  <span>+{activeStage.rewardCoinsBonus} Moedas bônus</span>
                 </div>
-              </div>
 
-              {/* 3-Star Criteria Preview & 4-Difficulty Badges */}
-              <div className="rounded-2xl bg-[#fff8ee] border-2 border-[#c88141] p-2.5 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-candy uppercase tracking-wider text-[#6c3f31]">
-                  <span>Estrelas ({BALANCE.DIFFICULTY[mode].shortLabel})</span>
-                  <span>Modos desta Fase</span>
-                </div>
-                <div className="text-[11px] font-display font-semibold text-[#3b1912] space-y-0.5 leading-snug">
+                {/* Star Criteria */}
+                <div className="rounded-xl bg-[#fff8ee] border border-[#c88141] p-2 text-[11px] font-display font-semibold text-[#3b1912] space-y-0.5">
                   <div>
                     <strong>★1:</strong> Concluir {activeStage.objectiveTitle}
                   </div>
@@ -584,127 +570,57 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <strong>★3:</strong> {starTargets.star3Label}
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-1 pt-1 border-t border-[#c88141]/35">
-                  {DIFFICULTY_KEYS.map((dm) => {
-                    const earned = save.stageDifficultyStars?.[`${activeStage.id}:${dm}`] ?? 0;
-                    const cfg = BALANCE.DIFFICULTY[dm];
-                    return (
-                      <div
-                        key={dm}
-                        className="rounded-lg bg-white border border-[#c88141]/60 px-1.5 py-1 text-center"
-                      >
-                        <div
-                          className="text-[9.5px] font-candy truncate"
-                          style={{ color: cfg.badgeColor }}
-                        >
-                          {cfg.shortLabel}
-                        </div>
-                        <div className="text-[10.5px] font-candy-num text-[#3b1912]">
-                          {earned}/3★
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
 
-              {/* Enemy Roster */}
-              <div>
-                <div className="text-xs font-candy uppercase tracking-wider text-[#6c3f31] mb-2">
-                  Inimigos desta Fase ({activeStage.enemyKinds.length})
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5">
-                  {activeStage.enemyKinds.map((kind) => {
-                    const def = ENEMIES[kind];
-                    return (
+                {/* Enemy Badges + 4 Difficulty Mastery */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {activeStage.enemyKinds.map((kind) => (
                       <div
                         key={kind}
-                        className="flex items-center gap-2.5 p-2 rounded-xl candy-wafer-card"
+                        title={ENEMIES[kind].name}
+                        className="rounded-lg bg-[#fff0f6] border border-[#c88141] p-0.5"
                       >
-                        <div className="rounded-xl bg-[#fff0f6] border border-[#c88141] p-1 shrink-0">
-                          <EnemyVectorIcon
-                            kind={kind}
-                            size={38}
-                            colorblind={save.settings.colorblindMode}
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="font-display font-extrabold text-xs sm:text-sm text-[#3b1912] truncate">
-                            {def.name}
-                          </div>
-                          <div className="text-[11px] font-semibold text-[#6c3f31] truncate">
-                            {def.roleLabel}
-                          </div>
-                        </div>
+                        <EnemyVectorIcon
+                          kind={kind}
+                          size={28}
+                          colorblind={save.settings.colorblindMode}
+                        />
                       </div>
-                    );
-                  })}
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {DIFFICULTY_KEYS.map((dm) => {
+                      const earned = save.stageDifficultyStars?.[`${activeStage.id}:${dm}`] ?? 0;
+                      const cfg = BALANCE.DIFFICULTY[dm];
+                      return (
+                        <div
+                          key={dm}
+                          className="rounded-md bg-white border border-[#c88141]/60 px-1.5 py-0.5 text-center"
+                        >
+                          <div className="text-[8.5px] font-candy" style={{ color: cfg.badgeColor }}>
+                            {cfg.shortLabel}
+                          </div>
+                          <div className="text-[9.5px] font-candy-num text-[#3b1912]">{earned}/3</div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              {activeStage.isBossStage ? (
-                <div className="flex items-center gap-3 p-3 rounded-2xl bakery-cocoa-pill text-white">
-                  <div className="rounded-2xl bg-[#240c09] border-2 border-[#ffd63b] p-1 shrink-0">
-                    <EnemyVectorIcon
-                      kind="boss"
-                      bossWorldId={activeWorld.id}
-                      size={56}
-                      colorblind={save.settings.colorblindMode}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-candy uppercase tracking-wider text-[#ff88c0]">
-                      Chefão do Mundo {activeWorld.id}
-                    </div>
-                    <div className="font-candy text-base text-[#ffe76b] truncate">
-                      {activeWorld.bossName}
-                    </div>
-                    <div className="text-xs font-display text-[#f5d5b8]">
-                      {activeWorld.bossTitle} · {activeWorld.bossMaxHp} HP ·{' '}
-                      {activeWorld.bossShellArmor} Casca
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-xl candy-wafer-card p-2">
-                    <div className="text-[10px] font-display font-bold text-[#6c3f31]">Ondas</div>
-                    <div className="font-candy-num text-sm text-[#3b1912]">
-                      {activeStage.wavesCount}
-                    </div>
-                  </div>
-                  <div className="rounded-xl candy-wafer-card p-2">
-                    <div className="text-[10px] font-display font-bold text-[#6c3f31]">Castelo</div>
-                    <div className="font-candy-num text-sm text-[#3b1912]">
-                      {activeStage.castleMaxHp} HP
-                    </div>
-                  </div>
-                  <div className="rounded-xl candy-wafer-card p-2">
-                    <div className="text-[10px] font-display font-bold text-[#6c3f31]">Bônus</div>
-                    <div className="font-candy-num text-sm text-[#d97706]">
-                      +{activeStage.rewardCoinsBonus}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-2">
               <button
                 type="button"
                 data-testid="start-stage-btn"
                 disabled={!isStageUnlocked}
                 onClick={() => onPlayStage(activeStage.id)}
-                className={`w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl font-candy text-base sm:text-lg whitespace-nowrap ${
-                  isStageUnlocked
-                    ? 'candy-btn-pink cursor-pointer'
-                    : 'candy-btn-locked cursor-not-allowed'
+                className={`w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl font-candy text-base sm:text-lg ${
+                  isStageUnlocked ? 'candy-btn-pink cursor-pointer' : 'candy-btn-locked cursor-not-allowed'
                 }`}
               >
                 {isStageUnlocked ? (
                   <>
                     <Play className="w-5 h-5 fill-current shrink-0" />
-                    <span>Iniciar Fase {activeStage.id}</span>
+                    <span>Iniciar Fase {activeStage.id} ({BALANCE.DIFFICULTY[mode].shortLabel})</span>
                   </>
                 ) : (
                   <>
@@ -716,7 +632,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
           </div>
         </div>
-      </div>
-    </CandyModalShell>
+      )}
+    </div>
   );
 };

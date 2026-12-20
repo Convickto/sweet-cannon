@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Check, Gem, Lock, ShoppingBag, Sparkles, Zap } from 'lucide-react';
 import {
   COLLECTIBLE_FIRE_MODE_IDS,
@@ -6,6 +6,12 @@ import {
   HERO_FIRE_MODES,
   SHOP_ITEMS,
 } from '../game/catalog';
+import {
+  getBuildingProgress,
+  getBuildingStageLabel,
+  getTownBuildingById,
+  type TownBuildingId,
+} from '../game/town';
 import type {
   BoostId,
   CrystalShopItemDef,
@@ -15,7 +21,9 @@ import type {
 } from '../game/types';
 import { BakeryCurrencyBar, CandyRibbonHeader } from './CandyFrameDecorations';
 import { CandyModalHeader, CandyModalShell } from './CandyModalShell';
+import { EvolutionNodeList } from './EvolutionNodeList';
 import { getAchievementTitle } from './modalHelpers';
+import { TownBuildingArt } from './TownBuildingArt';
 
 interface ShopModalProps {
   save: SaveProgressData;
@@ -23,6 +31,8 @@ interface ShopModalProps {
   onBuyCrystalItem: (itemId: string) => void;
   onEquipSkin: (skinId: SkinId) => void;
   onToggleBoost: (boostId: BoostId) => void;
+  onUpgradeNode: (nodeId: string) => void;
+  onNavigateBuilding?: (buildingId: TownBuildingId) => void;
   onClose: () => void;
 }
 
@@ -205,14 +215,20 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   onBuyCrystalItem,
   onEquipSkin,
   onToggleBoost,
+  onUpgradeNode,
+  onNavigateBuilding,
   onClose,
 }) => {
+  const [activeTab, setActiveTab] = useState<'shop' | 'forge'>('shop');
   const unlockedSkinsSet = useMemo(() => new Set(save.unlockedSkins), [save.unlockedSkins]);
   const activeBoostsSet = useMemo(() => new Set(save.activeBoosts), [save.activeBoosts]);
+  const forgeDef = getTownBuildingById('loja_forja');
+  const forgeProgress = getBuildingProgress('loja_forja', save);
+  const pctRounded = Math.round(forgeProgress.pct * 100);
 
   return (
     <CandyModalShell
-      ariaLabel="Loja Doce"
+      ariaLabel="Loja e Forja de Cristais"
       testId="modal-shop"
       maxWidthClass="max-w-4xl"
       maxHeightClass="max-h-[calc(100dvh-16px)] sm:max-h-[91dvh]"
@@ -221,8 +237,8 @@ export const ShopModal: React.FC<ShopModalProps> = ({
       onClose={onClose}
     >
       <CandyModalHeader
-        title="Loja do Confeiteiro"
-        subtitle="Visuais reais para o Canhão, Boosts e Forja de Cristais"
+        title="Loja & Forja de Cristais"
+        subtitle="Visuais, boosts, Receita Secreta e Cristalização Rara"
         rightSlot={
           <div className="hidden sm:block">
             <BakeryCurrencyBar coins={save.sugarCoins} crystals={save.caramelCrystals} compact />
@@ -232,8 +248,42 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         onClose={onClose}
       />
 
+      <div className="px-3.5 pb-2.5 sm:px-7 shrink-0">
+        <div className="grid grid-cols-2 gap-2 p-1.5 bakery-cocoa-pill rounded-2xl">
+          <button
+            type="button"
+            data-testid="shop-tab-store"
+            onClick={() => setActiveTab('shop')}
+            className={`py-2 px-3 rounded-xl font-candy text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              activeTab === 'shop' ? 'candy-btn-gold' : 'text-[#ffe4b5] hover:bg-white/10'
+            }`}
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            <span>Loja do Confeiteiro</span>
+          </button>
+          <button
+            type="button"
+            data-testid="shop-tab-forge"
+            onClick={() => setActiveTab('forge')}
+            className={`py-2 px-3 rounded-xl font-candy text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              activeTab === 'forge' ? 'candy-btn-purple' : 'text-[#ffe4b5] hover:bg-white/10'
+            }`}
+          >
+            <Gem className="w-4 h-4 shrink-0" />
+            <span>Forja de Cristais</span>
+            {forgeProgress.affordableCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-md bg-[#dc1f77] text-white font-candy-num text-[10px]">
+                {forgeProgress.affordableCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
       <div className="overflow-y-auto overflow-x-hidden px-3.5 pb-4 sm:px-7 sm:pb-6">
         <div className="bakery-parchment-sheet rounded-3xl p-4 sm:p-5 space-y-6">
+          {activeTab === 'shop' && (
+            <>
           {/* Bônus Coletáveis na Ponte */}
           <section>
             <CandyRibbonHeader
@@ -302,33 +352,71 @@ export const ShopModal: React.FC<ShopModalProps> = ({
               })}
             </div>
           </section>
+            </>
+          )}
 
           {/* Forja de Cristais */}
-          <section className="pt-2">
-            <CandyRibbonHeader
-              title="Forja de Cristais"
-              icon={<Gem className="w-4 h-4 text-[#0d9488]" />}
-            />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {CRYSTAL_SHOP_ITEMS.map((cItem) => {
-                const isSkin = cItem.kind === 'skin' && Boolean(cItem.targetSkinId);
-                const skinUnlocked =
-                  isSkin && unlockedSkinsSet.has(cItem.targetSkinId!);
-                const skinEquipped = isSkin && save.equippedSkin === cItem.targetSkinId;
-                return (
-                  <CrystalShopCard
-                    key={cItem.id}
-                    item={cItem}
-                    skinUnlocked={skinUnlocked}
-                    skinEquipped={skinEquipped}
-                    canBuy={save.caramelCrystals >= cItem.costCrystals && !skinUnlocked}
-                    onBuyCrystalItem={onBuyCrystalItem}
-                    onEquipSkin={onEquipSkin}
-                  />
-                );
-              })}
+          {activeTab === 'forge' && (
+            <div className="space-y-5">
+              <div className="rounded-2xl candy-wafer-card p-3.5 flex flex-col sm:flex-row items-center gap-4">
+                <div className="w-28 h-24 shrink-0 flex items-center justify-center rounded-2xl bg-gradient-to-b from-[#e0f2fe] to-[#fae8ff] border-2 border-[#4a2216] p-1">
+                  <TownBuildingArt buildingId="loja_forja" stage={forgeProgress.stage} />
+                </div>
+                <div className="flex-1 w-full min-w-0 space-y-1.5 text-center sm:text-left">
+                  <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xl bg-[#ffe76b] border-2 border-[#4a2216] font-candy text-xs text-[#3b1912]">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {getBuildingStageLabel(forgeProgress.stage)}
+                    </span>
+                    <span className="font-candy-num text-sm text-[#5c2c1d]">{pctRounded}%</span>
+                  </div>
+                  <p className="text-xs font-display font-medium text-[#5b3228]">
+                    Aprimore o ganho de Moedas/XP e gere Cristais de Caramelo raros ao vencer chefes.
+                  </p>
+                  <div className="w-full h-2.5 rounded-full bg-[#e6d1b6] border-2 border-[#4a2216] overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#38bdf8] via-[#c084fc] to-[#f472b6] transition-all duration-300"
+                      style={{ width: `${Math.max(4, pctRounded)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <EvolutionNodeList
+                nodeIds={forgeDef.evoNodeIds}
+                save={save}
+                currentBuildingId="loja_forja"
+                onUpgradeNode={onUpgradeNode}
+                onNavigateBuilding={onNavigateBuilding}
+              />
+
+              <section className="pt-2">
+                <CandyRibbonHeader
+                  title="Trocas de Cristais"
+                  icon={<Gem className="w-4 h-4 text-[#0d9488]" />}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {CRYSTAL_SHOP_ITEMS.map((cItem) => {
+                    const isSkin = cItem.kind === 'skin' && Boolean(cItem.targetSkinId);
+                    const skinUnlocked =
+                      isSkin && unlockedSkinsSet.has(cItem.targetSkinId!);
+                    const skinEquipped = isSkin && save.equippedSkin === cItem.targetSkinId;
+                    return (
+                      <CrystalShopCard
+                        key={cItem.id}
+                        item={cItem}
+                        skinUnlocked={skinUnlocked}
+                        skinEquipped={skinEquipped}
+                        canBuy={save.caramelCrystals >= cItem.costCrystals && !skinUnlocked}
+                        onBuyCrystalItem={onBuyCrystalItem}
+                        onEquipSkin={onEquipSkin}
+                      />
+                    );
+                  })}
+                </div>
+              </section>
             </div>
-          </section>
+          )}
         </div>
       </div>
     </CandyModalShell>

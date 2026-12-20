@@ -33,10 +33,29 @@ export function resolveMusicTransition(input: {
   };
 }
 
+export function computeTrackVolume(input: {
+  muted: boolean;
+  masterVolume: number;
+  musicVolume: number;
+  trackMix: number;
+}): number {
+  if (input.muted) return 0;
+  const master = Math.max(0, Math.min(1, Number.isFinite(input.masterVolume) ? input.masterVolume : 0.75));
+  const music = Math.max(0, Math.min(1, Number.isFinite(input.musicVolume) ? input.musicVolume : 0.55));
+  const mix = Math.max(0, Math.min(1, Number.isFinite(input.trackMix) ? input.trackMix : 1));
+  return Math.max(0, Math.min(1, master * music * mix));
+}
+
 export const TRACK_URLS = {
   bgm: '/assets/aistudio/Gentle_Garden_Loop_c519be55.m4a',
   boss: '/assets/aistudio/Final_Bow_449cabf1.m4a',
   victory: '/assets/aistudio/Victory_Loop_79536afe.m4a',
+} as const;
+
+const TRACK_MIX = {
+  bgm: 0.78,
+  boss: 0.85,
+  victory: 0.85,
 } as const;
 
 export const VICTORY_FANFARE_DURATION_MS = 9000;
@@ -67,6 +86,7 @@ class CandyAudioEngine {
   private bgAudio: HTMLAudioElement | null = null;
   private bossAudio: HTMLAudioElement | null = null;
   private victoryAudio: HTMLAudioElement | null = null;
+  private connectedTracks = new WeakSet<HTMLAudioElement>();
 
   unlock(): void {
     if (typeof window === 'undefined') return;
@@ -91,6 +111,9 @@ class CandyAudioEngine {
       this.masterGain.connect(this.limiter);
       this.limiter.connect(this.ctx.destination);
       this.ensureNoiseBuffer();
+      this.connectTrackIfReady(this.bgAudio, TRACK_MIX.bgm);
+      this.connectTrackIfReady(this.bossAudio, TRACK_MIX.boss);
+      this.connectTrackIfReady(this.victoryAudio, TRACK_MIX.victory);
       this.applySettings(this.settings);
     }
     if (this.ctx.state === 'suspended') {
@@ -127,31 +150,65 @@ class CandyAudioEngine {
     return buffer;
   }
 
+  private connectTrackIfReady(audio: HTMLAudioElement | null, trackMix: number): void {
+    if (!audio || !this.ctx || !this.musicGain || this.connectedTracks.has(audio)) return;
+    if (typeof this.ctx.createMediaElementSource !== 'function') return;
+    try {
+      const source = this.ctx.createMediaElementSource(audio);
+      const trackGain = this.ctx.createGain();
+      trackGain.gain.value = trackMix;
+      source.connect(trackGain);
+      trackGain.connect(this.musicGain);
+      this.connectedTracks.add(audio);
+      // When routed through Web Audio, GainNodes handle volume smoothly on mobile & desktop alike.
+      audio.volume = 1;
+    } catch {
+      // Fallback: direct HTMLAudioElement.volume + muted guard still apply.
+    }
+  }
+
+  private getEffectiveTrackVolume(trackMix: number): number {
+    return computeTrackVolume({
+      muted: this.muted,
+      masterVolume: this.settings?.masterVolume ?? 0.75,
+      musicVolume: this.settings?.musicVolume ?? 0.55,
+      trackMix,
+    });
+  }
+
+  private syncTrackAudioState(audio: HTMLAudioElement | null, trackMix: number): void {
+    if (!audio) return;
+    this.connectTrackIfReady(audio, trackMix);
+    const effective = this.getEffectiveTrackVolume(trackMix);
+    const isEffectivelySilent = this.muted || effective <= 0.0001;
+    audio.muted = isEffectivelySilent;
+    if (!this.connectedTracks.has(audio)) {
+      audio.volume = effective;
+    } else if (audio.volume !== 1) {
+      audio.volume = 1;
+    }
+  }
+
+  private syncAllTrackAudioStates(): void {
+    this.syncTrackAudioState(this.bgAudio, TRACK_MIX.bgm);
+    this.syncTrackAudioState(this.bossAudio, TRACK_MIX.boss);
+    this.syncTrackAudioState(this.victoryAudio, TRACK_MIX.victory);
+  }
+
   applySettings(settings: AccessibilitySettings | null): void {
     this.settings = settings;
+    // Always sync HTMLAudioElement tracks even if AudioContext has not been unlocked yet.
+    this.syncAllTrackAudioStates();
+
     if (!this.ctx || !this.masterGain || !this.musicGain || !this.sfxGain) return;
     const now = this.ctx.currentTime;
-    const master = this.muted ? 0 : settings?.masterVolume ?? 0.75;
-    const music = (settings?.musicVolume ?? 0.55) * 0.30;
-    const sfx = (settings?.sfxVolume ?? 0.85) * 0.68;
+    const master = this.muted ? 0 : Math.max(0, Math.min(1, settings?.masterVolume ?? 0.75));
+    const music = Math.max(0, Math.min(1, settings?.musicVolume ?? 0.55));
+    const sfx = Math.max(0, Math.min(1, settings?.sfxVolume ?? 0.85)) * 0.68;
 
-    this.masterGain.gain.setTargetAtTime(master, now, 0.03);
-    this.musicGain.gain.setTargetAtTime(music, now, 0.03);
-    this.sfxGain.gain.setTargetAtTime(sfx, now, 0.03);
-
-    const musicVol = settings?.musicVolume ?? 0.55;
-    if (this.bgAudio) {
-      this.bgAudio.muted = this.muted;
-      this.bgAudio.volume = Math.max(0, Math.min(1, musicVol * 0.78));
-    }
-    if (this.bossAudio) {
-      this.bossAudio.muted = this.muted;
-      this.bossAudio.volume = Math.max(0, Math.min(1, musicVol * 0.85));
-    }
-    if (this.victoryAudio) {
-      this.victoryAudio.muted = this.muted;
-      this.victoryAudio.volume = Math.max(0, Math.min(1, musicVol * 0.85));
-    }
+    this.masterGain.gain.setTargetAtTime(master, now, 0.02);
+    this.musicGain.gain.setTargetAtTime(music, now, 0.02);
+    this.sfxGain.gain.setTargetAtTime(sfx, now, 0.02);
 
     if (settings?.monoAudio && !this.monoMerger && this.limiter) {
       this.masterGain.channelCount = 1;
@@ -164,9 +221,7 @@ class CandyAudioEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.bgAudio) this.bgAudio.muted = muted;
-    if (this.bossAudio) this.bossAudio.muted = muted;
-    if (this.victoryAudio) this.victoryAudio.muted = muted;
+    this.syncAllTrackAudioStates();
     this.applySettings(this.settings);
   }
 
@@ -242,8 +297,7 @@ class CandyAudioEngine {
     const bg = this.ensureBgAudio();
     if (bg) {
       this.resetElementTime(bg);
-      bg.muted = this.muted;
-      bg.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.78));
+      this.syncTrackAudioState(bg, TRACK_MIX.bgm);
       void bg.play().catch(() => {});
     }
   }
@@ -266,7 +320,6 @@ class CandyAudioEngine {
     });
     this.musicIntensity = level;
     this.musicStopped = false;
-    const musicVol = this.settings?.musicVolume ?? 0.55;
 
     if (level === 3) {
       this.clearVictoryTimer();
@@ -278,8 +331,7 @@ class CandyAudioEngine {
         if (decision.resetBossTime) {
           this.resetElementTime(boss);
         }
-        boss.muted = this.muted;
-        boss.volume = Math.max(0, Math.min(1, musicVol * 0.85));
+        this.syncTrackAudioState(boss, TRACK_MIX.boss);
         if (!this.muted) {
           void boss.play().catch(() => {});
         }
@@ -309,8 +361,7 @@ class CandyAudioEngine {
       if (decision.resetBgTime) {
         this.resetElementTime(bg);
       }
-      bg.muted = this.muted;
-      bg.volume = Math.max(0, Math.min(1, musicVol * 0.78));
+      this.syncTrackAudioState(bg, TRACK_MIX.bgm);
       if (!this.muted) {
         void bg.play().catch(() => {});
       }
@@ -337,7 +388,7 @@ class CandyAudioEngine {
 
     if (this.victoryFanfareActive) {
       if (this.victoryAudio && !this.muted) {
-        this.victoryAudio.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.85));
+        this.syncTrackAudioState(this.victoryAudio, TRACK_MIX.victory);
         void this.victoryAudio.play().catch(() => {});
       }
       return;
@@ -346,11 +397,11 @@ class CandyAudioEngine {
     if (this.musicIntensity === 3) {
       const boss = this.ensureBossAudio();
       if (boss && !this.muted) {
-        boss.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.85));
+        this.syncTrackAudioState(boss, TRACK_MIX.boss);
         void boss.play().catch(() => {});
       }
     } else if (bg && !this.muted) {
-      bg.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.78));
+      this.syncTrackAudioState(bg, TRACK_MIX.bgm);
       void bg.play().catch(() => {});
     }
   }
@@ -369,9 +420,9 @@ class CandyAudioEngine {
   private duckMusic(durationSec = 0.25): void {
     if (!this.ctx || !this.musicGain) return;
     const now = this.ctx.currentTime;
-    const target = (this.settings?.musicVolume ?? 0.55) * 0.30;
+    const target = Math.max(0, Math.min(1, this.settings?.musicVolume ?? 0.55));
     this.musicGain.gain.cancelScheduledValues(now);
-    this.musicGain.gain.setTargetAtTime(target * 0.25, now, 0.02);
+    this.musicGain.gain.setTargetAtTime(target * 0.28, now, 0.02);
     this.musicGain.gain.setTargetAtTime(target, now + durationSec, 0.12);
   }
 
@@ -558,8 +609,7 @@ class CandyAudioEngine {
 
     this.victoryFanfareActive = true;
     this.resetElementTime(victory);
-    victory.muted = this.muted;
-    victory.volume = Math.max(0, Math.min(1, (this.settings?.musicVolume ?? 0.55) * 0.85));
+    this.syncTrackAudioState(victory, TRACK_MIX.victory);
 
     void victory.play().catch(() => {
       // Fallback: if playback is blocked or fails, schedule clean BGM restart from 0

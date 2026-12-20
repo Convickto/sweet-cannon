@@ -281,24 +281,33 @@ export interface ActiveBridgeLaneLayout {
   themeIndex: number;
 }
 
-export function getStageLaneCount(stageOrCount?: Pick<StageDefinition, 'laneCount'> | number): 1 | 2 | 3 {
+export function getStageLaneCount(stageOrCount?: Pick<StageDefinition, 'laneCount'> | number): 1 | 2 | 3 | 4 | 5 {
   const raw = typeof stageOrCount === 'number' ? stageOrCount : stageOrCount?.laneCount;
   if (raw === 1) return 1;
   if (raw === 2) return 2;
+  if (raw === 4) return 4;
+  if (raw === 5) return 5;
   return 3;
 }
 
-export function getActiveLaneYs(laneCount: 1 | 2 | 3 = 3): readonly number[] {
+const LANE_YS_4: readonly number[] = [132, 221, 311, 400];
+const LANE_YS_5: readonly number[] = [118, 192, 266, 340, 414];
+
+export function getActiveLaneYs(laneCount: 1 | 2 | 3 | 4 | 5 = 3): readonly number[] {
   if (laneCount === 1) return [BALANCE.HERO_Y];
   if (laneCount === 2) return [177, 355];
+  if (laneCount === 4) return LANE_YS_4;
+  if (laneCount === 5) return LANE_YS_5;
   return BALANCE.LANE_YS;
 }
 
-export function getDefaultLaneIndex(laneCount: 1 | 2 | 3 = 3): number {
-  return laneCount === 3 ? 1 : 0;
+export function getDefaultLaneIndex(laneCount: 1 | 2 | 3 | 4 | 5 = 3): number {
+  if (laneCount === 5) return 2;
+  if (laneCount === 3 || laneCount === 4) return 1;
+  return 0;
 }
 
-export function getBridgeLaneLayouts(laneCount: 1 | 2 | 3 = 3): {
+export function getBridgeLaneLayouts(laneCount: 1 | 2 | 3 | 4 | 5 = 3): {
   lanes: ActiveBridgeLaneLayout[];
   dividerYs: number[];
 } {
@@ -315,6 +324,29 @@ export function getBridgeLaneLayouts(laneCount: 1 | 2 | 3 = 3): {
         { index: 1, centerY: 355, top: 266, h: 178, themeIndex: 2 },
       ],
       dividerYs: [266],
+    };
+  }
+  if (laneCount === 4) {
+    return {
+      lanes: [
+        { index: 0, centerY: LANE_YS_4[0], top: 88, h: 89, themeIndex: 0 },
+        { index: 1, centerY: LANE_YS_4[1], top: 177, h: 89, themeIndex: 3 },
+        { index: 2, centerY: LANE_YS_4[2], top: 266, h: 89, themeIndex: 1 },
+        { index: 3, centerY: LANE_YS_4[3], top: 355, h: 89, themeIndex: 2 },
+      ],
+      dividerYs: [177, 266, 355],
+    };
+  }
+  if (laneCount === 5) {
+    return {
+      lanes: [
+        { index: 0, centerY: LANE_YS_5[0], top: 88, h: 67, themeIndex: 0 },
+        { index: 1, centerY: LANE_YS_5[1], top: 155, h: 74, themeIndex: 3 },
+        { index: 2, centerY: LANE_YS_5[2], top: 229, h: 74, themeIndex: 1 },
+        { index: 3, centerY: LANE_YS_5[3], top: 303, h: 74, themeIndex: 2 },
+        { index: 4, centerY: LANE_YS_5[4], top: 377, h: 67, themeIndex: 4 },
+      ],
+      dividerYs: [155, 229, 303, 377],
     };
   }
   return {
@@ -337,7 +369,7 @@ export function computeBossCeasefireCooldowns(
   };
 }
 
-export function buildEnemyFormation(kind: FormationKind, laneCount: 1 | 2 | 3 = 3): FormationSlot[] {
+export function buildEnemyFormation(kind: FormationKind, laneCount: 1 | 2 | 3 | 4 | 5 = 3): FormationSlot[] {
   let slots: FormationSlot[];
   switch (kind) {
     case 'staggered_2':
@@ -388,6 +420,58 @@ export function buildEnemyFormation(kind: FormationKind, laneCount: 1 | 2 | 3 = 
       xOffset: slot.xOffset,
       role: slot.role,
     }));
+  }
+
+  if (laneCount === 4) {
+    if (kind === 'staggered_2') {
+      return [
+        { laneIndex: 0, xOffset: 0, role: 'front' },
+        { laneIndex: 3, xOffset: 54, role: 'flank' },
+      ];
+    }
+    if (kind === 'pincer') {
+      return [
+        { laneIndex: 0, xOffset: 0, role: 'flank' },
+        { laneIndex: 3, xOffset: 10, role: 'flank' },
+      ];
+    }
+    if (kind === 'tank_escort') {
+      return [
+        { laneIndex: 1, xOffset: 0, role: 'front' },
+        { laneIndex: 2, xOffset: 62, role: 'back' },
+      ];
+    }
+    return [
+      { laneIndex: 1, xOffset: 0, role: 'front' },
+      { laneIndex: 0, xOffset: 48, role: 'flank' },
+      { laneIndex: 3, xOffset: 48, role: 'flank' },
+    ];
+  }
+
+  if (laneCount === 5) {
+    if (kind === 'staggered_2') {
+      return [
+        { laneIndex: 0, xOffset: 0, role: 'front' },
+        { laneIndex: 4, xOffset: 54, role: 'flank' },
+      ];
+    }
+    if (kind === 'pincer') {
+      return [
+        { laneIndex: 0, xOffset: 0, role: 'flank' },
+        { laneIndex: 4, xOffset: 10, role: 'flank' },
+      ];
+    }
+    if (kind === 'tank_escort') {
+      return [
+        { laneIndex: 2, xOffset: 0, role: 'front' },
+        { laneIndex: 2, xOffset: 66, role: 'back' },
+      ];
+    }
+    return [
+      { laneIndex: 2, xOffset: 0, role: 'front' },
+      { laneIndex: 0, xOffset: 48, role: 'flank' },
+      { laneIndex: 4, xOffset: 48, role: 'flank' },
+    ];
   }
 
   return slots;
@@ -1349,16 +1433,16 @@ export function getNextStage(stageId: string): StageDefinition | null {
 }
 
 export function computeBridgePurityPct(
-  laneTaintFrontXs: readonly [number, number, number],
+  laneTaintFrontXs: readonly number[],
   heroSafeX: number,
   spawnX: number,
-  laneCount: 1 | 2 | 3 = 3
+  laneCount: 1 | 2 | 3 | 4 | 5 = 3
 ): number {
-  const count = Math.max(1, Math.min(3, laneCount));
+  const count = Math.max(1, Math.min(laneTaintFrontXs.length, laneCount));
   const span = Math.max(1, spawnX - heroSafeX);
   let sumNorm = 0;
   for (let i = 0; i < count; i++) {
-    const front = Math.max(heroSafeX, Math.min(spawnX, laneTaintFrontXs[i]));
+    const front = Math.max(heroSafeX, Math.min(spawnX, laneTaintFrontXs[i] ?? spawnX));
     sumNorm += (front - heroSafeX) / span;
   }
   return Math.max(0, Math.min(100, Math.round((sumNorm / count) * 100)));
@@ -2014,6 +2098,264 @@ export function classifyTwoFingerRelease(
   return 'none';
 }
 
+export interface LaneHazardTimings {
+  telegraphSec: number;
+  eruptingSec: number;
+  totalSec: number;
+}
+
+export function computeLaneHazardTimings(mode: DifficultyMode): LaneHazardTimings {
+  const cfg = BALANCE.DIFFICULTY[mode] ?? BALANCE.DIFFICULTY.sweet;
+  const telegraphSec = cfg.hazardTelegraphSec;
+  const eruptingSec = cfg.hazardEruptingSec;
+  return {
+    telegraphSec,
+    eruptingSec,
+    totalSec: Number((telegraphSec + eruptingSec).toFixed(2)),
+  };
+}
+
+export function computeAssistedReturnDelaySec(mode: DifficultyMode): number {
+  return (BALANCE.DIFFICULTY[mode] ?? BALANCE.DIFFICULTY.sweet).heroManualReturnDelaySec;
+}
+
+export function getLaneSpacing(laneYs: readonly number[]): number {
+  if (laneYs.length < 2) {
+    return BALANCE.LANE_YS.length >= 2 ? Math.abs(BALANCE.LANE_YS[1] - BALANCE.LANE_YS[0]) : 118;
+  }
+  let total = 0;
+  for (let i = 1; i < laneYs.length; i++) {
+    total += Math.abs(laneYs[i] - laneYs[i - 1]);
+  }
+  return total / (laneYs.length - 1);
+}
+
+export function computeLaneJumpThreshold(laneYs: readonly number[]): number {
+  return Math.max(18, getLaneSpacing(laneYs) * 0.35);
+}
+
+export function computeLaneJumpDurationSec(deltaY: number, laneYs: readonly number[]): number {
+  const spacing = Math.max(1, getLaneSpacing(laneYs));
+  const lanesCrossed = Math.max(1, Math.abs(deltaY) / spacing);
+  return Math.min(1.05, Number((0.32 + lanesCrossed * 0.17).toFixed(3)));
+}
+
+export function isHeroAirborne(jumpTimerSec: number, jumpProgress: number): boolean {
+  return jumpTimerSec > 0 && jumpProgress < 0.92;
+}
+
+export function canThreatHitHero(input: {
+  heroAirborne: boolean;
+  heroLaneIndex: number;
+  threatLaneIndex: number;
+  heroHurtTimerSec?: number;
+}): boolean {
+  if (input.heroAirborne) return false;
+  if ((input.heroHurtTimerSec ?? 0) > 0) return false;
+  return input.heroLaneIndex === input.threatLaneIndex;
+}
+
+/**
+ * 2.5D angled isometric projection for the top battle bridge.
+ * All simulation physics/collisions stay in flat logical (x, y) coordinates;
+ * rendering projects via battleToScreen and pointer input inverts via screenToBattle.
+ */
+export const BATTLE_ISO = {
+  /** Logical X pivot where slope vertical offset is zero. */
+  anchorX: 310,
+  /** Screen Y of the middle lane (BALANCE.HERO_Y) at anchorX. */
+  anchorY: 278,
+  /** Horizontal shear per logical Y px from HERO_Y (back lanes shift left, front lanes shift right). */
+  skewX: 0.28,
+  /** Vertical slope per logical X px from anchorX (negative = rises from left castle up to right portal). */
+  slope: -0.165,
+  /** Vertical foreshortening factor for the flat road plane (leaves room for 3D cliff faces). */
+  yScale: 0.68,
+} as const;
+
+export interface IsoLaneTerraceMetrics {
+  /** Center-to-center vertical distance between adjacent terraces on screen. */
+  pitch: number;
+  /** Half-height of the walkable flat road deck centered around each lane Y. */
+  deckHalfH: number;
+  /** Visible vertical height of the 3D earthen/wafer cliff face below each lane's front edge. */
+  cliffH: number;
+}
+
+export function getIsoLaneTerraceMetrics(laneCount: number): IsoLaneTerraceMetrics {
+  const clampedCount = getStageLaneCount(Math.max(1, Math.min(5, Math.round(laneCount))));
+  const laneYs = getActiveLaneYs(clampedCount);
+  const spacing = getLaneSpacing(laneYs);
+  const pitch = spacing * BATTLE_ISO.yScale;
+  if (clampedCount <= 1) {
+    return {
+      pitch,
+      deckHalfH: 52,
+      cliffH: 34,
+    };
+  }
+  const deckHalfRatio = clampedCount >= 5 ? 0.37 : clampedCount === 4 ? 0.36 : 0.35;
+  const deckHalfH = pitch * deckHalfRatio;
+  const cliffH = pitch - deckHalfH * 2;
+  return { pitch, deckHalfH, cliffH };
+}
+
+export function battleToScreen(x: number, y: number): { x: number; y: number } {
+  const dy = y - BALANCE.HERO_Y;
+  const clampedSlopeX = Math.max(-140, Math.min(760, x)) - BATTLE_ISO.anchorX;
+  return {
+    x: x + dy * BATTLE_ISO.skewX,
+    y: BATTLE_ISO.anchorY + dy * BATTLE_ISO.yScale + clampedSlopeX * BATTLE_ISO.slope,
+  };
+}
+
+export function screenToBattle(sx: number, sy: number): { x: number; y: number } {
+  const clampedSlopeX = Math.max(-140, Math.min(760, sx)) - BATTLE_ISO.anchorX;
+  const det = BATTLE_ISO.yScale - BATTLE_ISO.skewX * BATTLE_ISO.slope;
+  const dy = (sy - BATTLE_ISO.anchorY - clampedSlopeX * BATTLE_ISO.slope) / det;
+  const y = BALANCE.HERO_Y + dy;
+  const x = sx - dy * BATTLE_ISO.skewX;
+  return { x, y };
+}
+
+export type DamageNumberTier = 'normal' | 'shell' | 'extra' | 'crit' | 'crit_extra';
+
+export interface DamageNumberStyle {
+  tier: DamageNumberTier;
+  baseScale: number;
+  lifeSec: number;
+  topColor: string;
+  bottomColor: string;
+  suffix: string;
+  drawOrder: number;
+}
+
+export function classifyDamageNumberKind(input: {
+  isCrit: boolean;
+  isExtra?: boolean;
+  isShell?: boolean;
+}): DamageNumberTier {
+  if (input.isCrit && input.isExtra) return 'crit_extra';
+  if (input.isCrit) return 'crit';
+  if (input.isExtra) return 'extra';
+  if (input.isShell) return 'shell';
+  return 'normal';
+}
+
+export function computeDamageNumberStyle(tier: DamageNumberTier): DamageNumberStyle {
+  switch (tier) {
+    case 'crit_extra':
+      return {
+        tier,
+        baseScale: 1.72,
+        lifeSec: 0.92,
+        topColor: '#fff7b8',
+        bottomColor: '#ff479b',
+        suffix: '!!',
+        drawOrder: 4,
+      };
+    case 'crit':
+      return {
+        tier,
+        baseScale: 1.52,
+        lifeSec: 0.84,
+        topColor: '#fff9c4',
+        bottomColor: '#ff9d1a',
+        suffix: '!',
+        drawOrder: 3,
+      };
+    case 'extra':
+      return {
+        tier,
+        baseScale: 1.28,
+        lifeSec: 0.72,
+        topColor: '#ffd1f2',
+        bottomColor: '#ff4f9a',
+        suffix: '+',
+        drawOrder: 2,
+      };
+    case 'shell':
+      return {
+        tier,
+        baseScale: 1.02,
+        lifeSec: 0.56,
+        topColor: '#e0f2fe',
+        bottomColor: '#60a5fa',
+        suffix: '',
+        drawOrder: 0,
+      };
+    case 'normal':
+    default:
+      return {
+        tier: 'normal',
+        baseScale: 1.15,
+        lifeSec: 0.62,
+        topColor: '#ffffff',
+        bottomColor: '#f3e8ee',
+        suffix: '',
+        drawOrder: 1,
+      };
+  }
+}
+
+export function computeDamageNumberVelocity(
+  tier: DamageNumberTier,
+  fanIndex: number,
+  jitter = 0.5
+): { vx: number; vy: number; gravity: number; drag: number; rot: number; vRot: number } {
+  // Deterministic alternating fan pattern inspired by Brawl Stars / Hades / Brotato
+  // Guarantees rapid hits scatter cleanly across distinct angles instead of stacking.
+  const fanSlots = [-1.0, 1.0, -0.52, 0.52, -0.82, 0.82, -0.22, 0.22];
+  const slot = fanSlots[Math.abs(fanIndex) % fanSlots.length] ?? 0;
+  const clampedJitter = Math.max(0, Math.min(1, jitter)) - 0.5;
+  const angleSpread = slot + clampedJitter * 0.22;
+
+  const isBig = tier === 'crit' || tier === 'crit_extra';
+  const speedX = isBig ? 96 : tier === 'extra' ? 112 : tier === 'shell' ? 128 : 88;
+  const speedY = isBig ? -215 : tier === 'extra' ? -190 : tier === 'shell' ? -155 : -168;
+  const gravity = isBig ? 340 : tier === 'shell' ? 420 : 390;
+  const drag = isBig ? 2.4 : 2.9;
+
+  const vx = angleSpread * speedX;
+  const vy = speedY - (1 - Math.min(1, Math.abs(angleSpread))) * 26;
+  const rot = Math.max(-0.22, Math.min(0.22, angleSpread * (isBig ? 0.2 : 0.14)));
+  const vRot = -rot * 1.15;
+
+  return { vx, vy, gravity, drag, rot, vRot };
+}
+
+export function computeFloatingTextRenderState(
+  kind: 'callout' | DamageNumberTier,
+  ageNorm: number
+): { scaleMult: number; alpha: number } {
+  const t = Math.max(0, Math.min(1, ageNorm));
+  if (kind === 'callout') {
+    const pop = t < 0.14 ? 0.78 + (t / 0.14) * 0.3 : t < 0.28 ? 1.08 - ((t - 0.14) / 0.14) * 0.08 : 1.0;
+    const alpha = t > 0.68 ? Math.max(0, 1 - (t - 0.68) / 0.32) : 1;
+    return { scaleMult: pop, alpha };
+  }
+
+  const peak =
+    kind === 'crit_extra' ? 1.62 : kind === 'crit' ? 1.48 : kind === 'extra' ? 1.32 : kind === 'shell' ? 1.14 : 1.24;
+  let scaleMult = 1;
+  if (t < 0.1) {
+    // Explosive overshoot pop-in on frame 1..4
+    const p = t / 0.1;
+    scaleMult = 0.55 + (peak - 0.55) * (1 - (1 - p) * (1 - p));
+  } else if (t < 0.24) {
+    // Settle crisply onto readable size
+    const p = (t - 0.1) / 0.14;
+    scaleMult = peak - (peak - 1.0) * p;
+  } else if (t > 0.72) {
+    // Subtle shrink on exit fade
+    scaleMult = 1.0 - ((t - 0.72) / 0.28) * 0.16;
+  }
+
+  // Stay 100% opaque for most of the flight so numbers stay crystal clear
+  const alpha = t > 0.66 ? Math.max(0, 1 - (t - 0.66) / 0.34) : 1;
+  return { scaleMult, alpha };
+}
+
 export function resolveHeroTrackingState(input: {
   mode: HeroControlMode;
   heroY: number;
@@ -2022,9 +2364,11 @@ export function resolveHeroTrackingState(input: {
   holdingLaneInput: boolean;
   dt: number;
   laneYs?: readonly number[];
+  returnDelaySec?: number;
 }): { heroManualLane: number | null; returnTimerSec: number; trackAutoTarget: boolean } {
   const laneYs = input.laneYs && input.laneYs.length > 0 ? input.laneYs : BALANCE.LANE_YS;
   const maxLane = laneYs.length - 1;
+  const resetDelay = input.returnDelaySec ?? BALANCE.HERO_MANUAL_RETURN_DELAY_SEC;
   if (input.mode === 'auto') {
     return { heroManualLane: null, returnTimerSec: 0, trackAutoTarget: true };
   }
@@ -2042,7 +2386,7 @@ export function resolveHeroTrackingState(input: {
   if (input.holdingLaneInput) {
     return {
       heroManualLane: Math.max(0, Math.min(maxLane, input.currentManualLane)),
-      returnTimerSec: BALANCE.HERO_MANUAL_RETURN_DELAY_SEC,
+      returnTimerSec: resetDelay,
       trackAutoTarget: false,
     };
   }

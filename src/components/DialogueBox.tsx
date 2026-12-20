@@ -153,10 +153,10 @@ export const DialogueBox: React.FC<DialogueBoxProps> = ({
       aria-modal="true"
       data-testid={`dialogue-modal-${sequence.trigger}`}
       aria-label={sequence.title ?? character.name}
-      className="fixed inset-0 z-35 flex items-center justify-center bg-[#180705]/84 backdrop-blur-[2px] p-2.5 sm:p-4"
+      className="fixed inset-0 z-35 flex items-center justify-center bg-[#180705]/84 backdrop-blur-[2px] p-2.5 sm:p-4 platform-safe-bottom"
     >
       <div
-        className={`w-full max-w-2xl max-h-[calc(100dvh-20px)] sm:max-h-[92dvh] flex flex-col rounded-[28px] transition-all relative overflow-hidden ${
+        className={`w-full max-w-2xl max-h-[calc(100dvh-20px)] sm:max-h-[92dvh] platform-safe-modal flex flex-col rounded-[28px] transition-all relative overflow-hidden ${
           isDarkTone
             ? 'candy-modal-dark bg-gradient-to-b from-[#33132c] to-[#1e0a1a] text-[#fff5f8]'
             : 'candy-modal-frame bakery-parchment-sheet text-[#3b1912]'
